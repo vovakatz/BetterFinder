@@ -145,6 +145,24 @@ static void postClick(CGFloat x, CGFloat y, NSEventType downType, NSEventType up
     }
 }
 
+// Press at one point, drag to another in small steps, and release, for SwiftUI
+// DragGesture handles such as the panel dividers. Takes about half a second.
+static void postMouseDrag(CGFloat x1, CGFloat y1, CGFloat x2, CGFloat y2) {
+    NSWindow *window = mainWindow();
+    CGFloat height = window.contentView.bounds.size.height;
+    if (!window.isKeyWindow || !NSApp.isActive) {
+        logLine(@"WARNING: window not key/active (key=%d active=%d); result may be invalid", window.isKeyWindow, NSApp.isActive);
+    }
+    const int steps = 10;
+    const double interval = 0.03;
+    after(0, ^{ [NSApp postEvent:mouseEvent(NSEventTypeLeftMouseDown, NSMakePoint(x1, height - y1), window, 1, 0) atStart:NO]; });
+    for (int i = 1; i <= steps; i++) {
+        NSPoint point = NSMakePoint(x1 + (x2 - x1) * i / steps, height - (y1 + (y2 - y1) * i / steps));
+        after(i * interval, ^{ [NSApp postEvent:mouseEvent(NSEventTypeLeftMouseDragged, point, window, 1, 0) atStart:NO]; });
+    }
+    after((steps + 1) * interval, ^{ [NSApp postEvent:mouseEvent(NSEventTypeLeftMouseUp, NSMakePoint(x2, height - y2), window, 1, 0) atStart:NO]; });
+}
+
 // Tracking areas only react to the real cursor, so hand the views under the point
 // the same callbacks they would get. The cursor itself doesn't move. List rows have
 // their own hosting views inside the table, so the window's root view isn't enough.
@@ -457,6 +475,9 @@ static void runStep(NSString *line) {
         NSInteger clicks = [command isEqual:@"dclick"] ? 2 : 1;
         postClick(args[0].doubleValue, args[1].doubleValue, NSEventTypeLeftMouseDown, NSEventTypeLeftMouseUp, clicks, flags);
         logLine(@"%@", line);
+    } else if ([command isEqual:@"mdrag"]) {
+        postMouseDrag(args[0].doubleValue, args[1].doubleValue, args[2].doubleValue, args[3].doubleValue);
+        logLine(@"%@", line);
     } else if ([command isEqual:@"rclick"]) {
         // SwiftUI ignores a synthetic right mouse-down; Ctrl+click opens the real menu.
         postClick(args[0].doubleValue, args[1].doubleValue, NSEventTypeLeftMouseDown, NSEventTypeLeftMouseUp, 1, NSEventModifierFlagControl);
@@ -505,8 +526,16 @@ static void runStep(NSString *line) {
     } else if ([command isEqual:@"usewindow"]) {
         // Later steps act on the window with this title. "main" goes back.
         targetWindow = nil;
+        // "#2" names the second app window in the order they opened, since
+        // browser windows all have the same empty title.
+        NSInteger index = [rest hasPrefix:@"#"] ? [rest substringFromIndex:1].integerValue : 0;
+        NSInteger seen = 0;
         for (NSWindow *window in NSApp.windows) {
             if (!window.isVisible) continue;
+            if (index > 0) {
+                if (window.contentView && window.frame.size.width > 300 && ++seen == index) targetWindow = window;
+                continue;
+            }
             // Popovers have no title, so "popover" names the open one.
             BOOL isPopover = [NSStringFromClass(window.class) containsString:@"Popover"];
             if ([rest isEqual:@"popover"] ? isPopover : [window.title isEqual:rest]) targetWindow = window;

@@ -46,6 +46,7 @@ A window appears on the real screen and takes focus for the length of the run.
 | `rclick <x> <y>` | Opens the context menu. |
 | `move <x> <y>` | Hover over a point. Required before `dclick`, and before clicking a name to rename it. |
 | `dclick <x> <y>` | Double click. |
+| `mdrag <x1> <y1> <x2> <y2>` | Press, drag, and release, such as a panel divider. Takes about half a second. |
 | `key <name> [cmd] [shift] [opt] [ctrl]` | A character, or `return`, `escape`, `tab`, `delete`, `up`, `down`, `left`, `right`. |
 | `type <text>` | Insert text into the focused field, or warn if no text field has focus. |
 | `menu` | Log the open context menu's items. |
@@ -68,7 +69,7 @@ A window appears on the real screen and takes focus for the length of the run.
 | `activate` | Take focus back from another app. Wait about 0.25 seconds after it. |
 | `scroll <x> <y> <points>` | Scroll the scroll view under a point down by that many points. Negative scrolls up. |
 | `mainmenu <title>` | Choose a menu bar item. Cmd+Delete doesn't get through as a `key` step. |
-| `usewindow <title>` | Make later steps act on the window with this title. `usewindow popover` picks the open popover, and `usewindow main` goes back. |
+| `usewindow <title>` | Make later steps act on the window with this title. `usewindow popover` picks the open popover, and `usewindow main` goes back. Browser windows all have an empty title, so `usewindow #2` picks the second one opened. |
 | `default <key>` | Log a stored setting. Blank means it was never set. |
 | `quit` | Exit now. The script also exits at its end. |
 
