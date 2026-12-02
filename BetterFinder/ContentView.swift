@@ -86,14 +86,9 @@ struct ContentView: View {
     @State private var fileListVM = FileListViewModel()
     @State private var sidebarVM = SidebarViewModel()
     @State private var sidebarSelection: URL? = AppSettings.shared.initialURL()
-    @AppStorage("showLeftSidebar") private var showLeftSidebar: Bool = true
-    @AppStorage("showRightPanel") private var showRightPanel: Bool = true
-    @AppStorage("showBottomPanel") private var showBottomPanel: Bool = false
+    @State private var layout = WindowLayout()
     @State private var searchText: String = ""
     @State private var searchDebounceTask: Task<Void, Never>?
-    @AppStorage("rightTopWidgetRaw") private var rightTopWidgetRaw: String = "Info"
-    @AppStorage("rightBottomWidgetRaw") private var rightBottomWidgetRaw: String = "Preview"
-    @AppStorage("bottomPanelWidgetRaw") private var bottomPanelWidgetRaw: String = "Terminal"
     @State private var clipboardService = ClipboardService()
     @State private var fileOperationQueue = FileOperationQueue()
     @State private var showDualPane: Bool = false
@@ -102,9 +97,6 @@ struct ContentView: View {
     @State private var activePaneIsSecond: Bool = false
     @State private var bottomPanelHeight: CGFloat?
     @State private var centerPanelHeight: CGFloat = 0
-    @AppStorage("leftSidebarWidth") private var leftSidebarWidth: Double = 180
-    @AppStorage("rightPanelWidth") private var rightPanelWidth: Double = 220
-    @AppStorage("rightPanelSplitFraction") private var rightPanelSplitFraction: Double = 0.5
     @State private var totalWidth: CGFloat = NSScreen.main?.frame.width ?? 1200
 
     private var effectiveBottomHeight: CGFloat {
@@ -126,29 +118,8 @@ struct ContentView: View {
         }
     }
 
-    private var rightTopWidgetBinding: Binding<WidgetType> {
-        Binding(
-            get: { WidgetType(rawValue: rightTopWidgetRaw) ?? .info },
-            set: { rightTopWidgetRaw = $0.rawValue }
-        )
-    }
-
-    private var rightBottomWidgetBinding: Binding<WidgetType> {
-        Binding(
-            get: { WidgetType(rawValue: rightBottomWidgetRaw) ?? .preview },
-            set: { rightBottomWidgetRaw = $0.rawValue }
-        )
-    }
-
-    private var bottomPanelWidgetBinding: Binding<WidgetType> {
-        Binding(
-            get: { WidgetType(rawValue: bottomPanelWidgetRaw) ?? .terminal },
-            set: { bottomPanelWidgetRaw = $0.rawValue }
-        )
-    }
-
     private var rightPanelMaxWidth: CGFloat {
-        let sidebarUsed: CGFloat = showLeftSidebar ? CGFloat(leftSidebarWidth) + 5 : 0
+        let sidebarUsed: CGFloat = layout.showLeftSidebar ? CGFloat(layout.leftSidebarWidth) + 5 : 0
         let centerMin: CGFloat = 400
         let handleWidth: CGFloat = 5
         return max(150, totalWidth - sidebarUsed - centerMin - handleWidth)
@@ -156,7 +127,7 @@ struct ContentView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            if showLeftSidebar {
+            if layout.showLeftSidebar {
                 SidebarView(
                     viewModel: sidebarVM,
                     selection: $sidebarSelection,
@@ -171,8 +142,8 @@ struct ContentView: View {
                         dropIntoFavorite(urls, favorite: favorite, isCopy: isCopy)
                     }
                 )
-                    .frame(width: CGFloat(leftSidebarWidth))
-                VerticalDragHandle(width: $leftSidebarWidth, minWidth: 100, maxWidth: 300, leadingEdge: true)
+                    .frame(width: CGFloat(layout.leftSidebarWidth))
+                VerticalDragHandle(width: $layout.leftSidebarWidth, minWidth: 100, maxWidth: 300, leadingEdge: true)
             }
             VStack(spacing: 0) {
                 GeometryReader { geo in
@@ -195,7 +166,7 @@ struct ContentView: View {
                             }
                         }
 
-                        if showBottomPanel {
+                        if layout.showBottomPanel {
                             SplitDragHandle(height: Binding(
                                 get: { effectiveBottomHeight },
                                 set: { bottomPanelHeight = $0 }
@@ -207,7 +178,7 @@ struct ContentView: View {
                                     get: { activeVM.selectedItems },
                                     set: { activeVM.selectedItems = $0 }
                                 ),
-                                widgetType: bottomPanelWidgetBinding
+                                widgetType: $layout.bottomPanelWidget
                             )
                             .frame(height: effectiveBottomHeight)
                         }
@@ -217,19 +188,19 @@ struct ContentView: View {
                 StatusBarContainer(viewModel: activeVM)
             }
             .frame(minWidth: 400)
-            if showRightPanel {
-                VerticalDragHandle(width: $rightPanelWidth, minWidth: 150, maxWidth: rightPanelMaxWidth, leadingEdge: false)
+            if layout.showRightPanel {
+                VerticalDragHandle(width: $layout.rightPanelWidth, minWidth: 150, maxWidth: rightPanelMaxWidth, leadingEdge: false)
                 RightPanelView(
                     selectedItems: Binding(
                         get: { activeVM.selectedItems },
                         set: { activeVM.selectedItems = $0 }
                     ),
                     currentDirectory: activeVM.currentURL,
-                    topWidget: rightTopWidgetBinding,
-                    bottomWidget: rightBottomWidgetBinding,
-                    splitFraction: $rightPanelSplitFraction
+                    topWidget: $layout.rightTopWidget,
+                    bottomWidget: $layout.rightBottomWidget,
+                    splitFraction: $layout.rightPanelSplitFraction
                 )
-                .frame(width: min(CGFloat(rightPanelWidth), rightPanelMaxWidth))
+                .frame(width: min(CGFloat(layout.rightPanelWidth), rightPanelMaxWidth))
             }
         }
         .background(GeometryReader { geo in
@@ -253,23 +224,23 @@ struct ContentView: View {
                 }
                 .help(showDualPane ? "Hide dual pane" : "SHow dual pane")
                 
-                Button { showLeftSidebar.toggle() } label: {
+                Button { layout.showLeftSidebar.toggle() } label: {
                     Image(systemName: "sidebar.left")
-                        .foregroundStyle(showLeftSidebar ? Color.accentColor : Color.secondary)
+                        .foregroundStyle(layout.showLeftSidebar ? Color.accentColor : Color.secondary)
                 }
-                .help(showLeftSidebar ? "Hide left sidebar" : "Show left sidebar")
+                .help(layout.showLeftSidebar ? "Hide left sidebar" : "Show left sidebar")
 
-                Button { showBottomPanel.toggle() } label: {
+                Button { layout.showBottomPanel.toggle() } label: {
                     Image(systemName: "rectangle.bottomthird.inset.filled")
-                        .foregroundStyle(showBottomPanel ? Color.accentColor : Color.secondary)
+                        .foregroundStyle(layout.showBottomPanel ? Color.accentColor : Color.secondary)
                 }
-                .help(showBottomPanel ? "Hide bottom panel" : "Show bottom panel")
+                .help(layout.showBottomPanel ? "Hide bottom panel" : "Show bottom panel")
 
-                Button { showRightPanel.toggle() } label: {
+                Button { layout.showRightPanel.toggle() } label: {
                     Image(systemName: "sidebar.right")
-                        .foregroundStyle(showRightPanel ? Color.accentColor : Color.secondary)
+                        .foregroundStyle(layout.showRightPanel ? Color.accentColor : Color.secondary)
                 }
-                .help(showRightPanel ? "Hide right panel" : "Show right panel")
+                .help(layout.showRightPanel ? "Hide right panel" : "Show right panel")
                 
                 Spacer()
 
