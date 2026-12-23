@@ -98,13 +98,7 @@ private struct StableFileList: View, Equatable {
             onMoveToTrash: { viewModel.moveToTrash($0) },
             onRequestDelete: { viewModel.requestDelete($0) },
             onConfirmDelete: { viewModel.confirmDelete() },
-            onConfirmOverwritePaste: { viewModel.confirmOverwritePaste() },
             canPaste: viewModel.clipboard != nil,
-            conflictingNames: viewModel.conflictingNames,
-            showOverwriteConfirmation: Binding(
-                get: { viewModel.showOverwriteConfirmation },
-                set: { viewModel.showOverwriteConfirmation = $0 }
-            ),
             needsFullDiskAccess: viewModel.needsFullDiskAccess,
             onOpenFullDiskAccessSettings: { viewModel.openFullDiskAccessSettings() },
             onCreateFolder: { viewModel.createFolder(name: $0) },

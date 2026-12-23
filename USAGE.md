@@ -225,7 +225,15 @@ Rename works in both list and thumbnail views.
 - **Cut** marks files for moving. After a successful paste, the cut files are moved from their original location.
 - **Paste** places clipboard contents into the current directory.
 
-**Conflict handling:** If the destination already contains files with the same names, an "Overwrite Existing Items?" alert appears listing the conflicting filenames. Choose **Overwrite** to replace them or **Cancel** to abort.
+**Conflict handling:** If the destination already has an item with the same name, BetterFinder asks what to do before transferring anything. This applies to pasting and to drag and drop.
+
+- **Keep Both** adds a number to the incoming item's name, such as "Report 2.pdf".
+- **Replace** swaps the existing item for the incoming one. Replacing a folder removes everything in it, including items that aren't in the new folder. Replace isn't offered when it would destroy something you're transferring.
+- **Cancel** stops the whole operation, and nothing is changed.
+
+With several conflicts, you're asked about each one. Check **Apply to All** to use your choice for the rest.
+
+Pasting a copied item into the folder it's already in creates a duplicate, such as "Report copy.pdf".
 
 The Paste option in the context menu is disabled when the clipboard is empty.
 
@@ -327,7 +335,7 @@ Drop files onto the empty area of a pane to move them into the current directory
 - **Default** (no modifier) — dropping triggers a **Move** operation.
 - **Hold Cmd** while dropping — triggers a **Copy** operation.
 
-Both operations show a confirmation alert listing the items and destination before proceeding.
+Both operations show a confirmation alert listing the items and destination before proceeding. If a name is already taken in the destination, the conflict prompt appears instead (see [Copy, Cut, and Paste](#copy-cut-and-paste)).
 
 ### Drag to Add Sidebar Favorites
 

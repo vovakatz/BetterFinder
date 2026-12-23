@@ -295,6 +295,10 @@ struct ContentView: View {
                 activeVM.navigate(to: url)
             }
         }
+        .background(WindowReader { window in
+            fileListVM.hostWindow = window
+            secondFileListVM.hostWindow = window
+        })
         .environment(clipboardService)
         .focusedSceneValue(\.activeFileListVM, activeVM)
         .task {

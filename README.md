@@ -41,7 +41,7 @@ A powerful, feature-rich macOS file manager built with SwiftUI. BetterFinder bri
 
 - **Create** — new files and new folders via toolbar buttons, context menu, or keyboard shortcuts
 - **Rename** — click-pause-click inline rename with automatic filename stem selection (extension preserved)
-- **Copy / Cut / Paste** — full clipboard operations with conflict detection and overwrite confirmation
+- **Copy / Cut / Paste** — full clipboard operations; asks to keep both, replace, or cancel when a name is taken
 - **Move to Trash** — reversible deletion via system Trash
 - **Permanent Delete** — irreversible deletion with confirmation dialog
 - **Compress** — create ZIP archives from selected files/folders with resource fork preservation
@@ -51,7 +51,7 @@ A powerful, feature-rich macOS file manager built with SwiftUI. BetterFinder bri
 ### Drag and Drop
 
 - **Drag files** — drag from file list with custom preview showing icon and filename
-- **Drop onto pane** — drop files into the current directory with move/copy confirmation
+- **Drop onto pane** — drop files into the current directory with move/copy confirmation and the same name conflict prompt
 - **Drop onto folders** — drop directly onto folder rows with visual highlight feedback
 - **Modifier key support** — hold Cmd while dropping to copy instead of move
 

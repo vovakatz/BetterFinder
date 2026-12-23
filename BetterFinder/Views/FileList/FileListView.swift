@@ -42,10 +42,7 @@ struct FileListView: View {
     var onMoveToTrash: (Set<URL>) -> Void = { _ in }
     var onRequestDelete: (Set<URL>) -> Void = { _ in }
     var onConfirmDelete: () -> Void = {}
-    var onConfirmOverwritePaste: () -> Void = {}
     var canPaste: Bool = false
-    var conflictingNames: [String] = []
-    @Binding var showOverwriteConfirmation: Bool
     var needsFullDiskAccess: Bool = false
     var onOpenFullDiskAccessSettings: () -> Void = {}
     var onCreateFolder: (String) -> Void = { _ in }
@@ -190,15 +187,6 @@ struct FileListView: View {
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("This will permanently delete the selected item(s). This action cannot be undone.")
-            }
-            .alert("Overwrite Existing Items?", isPresented: $showOverwriteConfirmation) {
-                Button("Overwrite", role: .destructive) {
-                    onConfirmOverwritePaste()
-                }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                let names = conflictingNames.joined(separator: ", ")
-                Text("The destination already contains: \(names). Do you want to overwrite?")
             }
             .alert("Move Items?", isPresented: $showMoveConfirmation) {
                 Button("Move") { onConfirmMove() }

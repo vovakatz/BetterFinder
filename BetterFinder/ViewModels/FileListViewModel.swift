@@ -84,8 +84,9 @@ final class FileListViewModel {
     }
     var showDeleteConfirmation = false
     var itemsToDelete: Set<URL> = []
-    var showOverwriteConfirmation = false
-    var conflictingNames: [String] = []
+    /// The window that shows this pane's conflict prompts.
+    @ObservationIgnored weak var hostWindow: NSWindow?
+    @ObservationIgnored private var isResolvingConflicts = false
 
     // Permission error state (privileged file operations)
     var showPermissionError = false
@@ -793,36 +794,12 @@ final class FileListViewModel {
     }
 
     func pasteItems() {
-        guard let clipboard else { return }
-        let fm = FileManager.default
-
-        // Check for conflicts
-        let conflicts = clipboard.urls.filter { sourceURL in
-            let destURL = currentURL.appendingPathComponent(sourceURL.lastPathComponent)
-            return fm.fileExists(atPath: destURL.path)
-        }
-
-        if !conflicts.isEmpty {
-            conflictingNames = conflicts.map { $0.lastPathComponent }.sorted()
-            showOverwriteConfirmation = true
-            return
-        }
-
-        performPaste()
-    }
-
-    func confirmOverwritePaste() {
-        performPaste(overwrite: true)
-    }
-
-    private func performPaste(overwrite: Bool = false) {
-        guard let clipboard else { return }
-        startFileOperation(
-            urls: Array(clipboard.urls),
-            operation: clipboard.isCut ? .move : .copy,
-            destination: currentURL,
-            overwrite: overwrite,
-            clearCompletedCutItemsFromClipboard: clipboard.isCut
+        guard let entry = clipboardService?.current else { return }
+        transfer(
+            Array(entry.urls),
+            operation: entry.isCut ? .move : .copy,
+            to: currentURL,
+            cutEntry: entry.isCut ? entry : nil
         )
     }
 
@@ -1074,13 +1051,23 @@ final class FileListViewModel {
         }
     }
 
+    /// A conflict prompt already gives the user a chance to cancel.
+    private func needsConfirmation(
+        _ urls: [URL],
+        operation: FileOperationProgress.Operation,
+        destination: URL
+    ) -> Bool {
+        AppSettings.shared.confirmBeforeMoveOrCopy
+            && !TransferPlanner.hasConflicts(sources: urls, destination: destination, operation: operation)
+    }
+
     func requestMoveItems(_ urls: [URL], destination: URL? = nil) {
         let dest = destination ?? currentURL
         let toMove = itemsToTransfer(urls, to: dest)
         guard !toMove.isEmpty else { return }
         pendingMoveURLs = toMove
         pendingMoveDestination = dest
-        if AppSettings.shared.confirmBeforeMoveOrCopy {
+        if needsConfirmation(toMove, operation: .move, destination: dest) {
             showMoveConfirmation = true
         } else {
             confirmMoveItems()
@@ -1092,7 +1079,7 @@ final class FileListViewModel {
         let urls = pendingMoveURLs
         pendingMoveURLs = []
         pendingMoveDestination = nil
-        startFileOperation(urls: urls, operation: .move, destination: dest)
+        transfer(urls, operation: .move, to: dest)
     }
 
     // MARK: - Drop/Copy operations (Cmd+Drop)
@@ -1103,7 +1090,7 @@ final class FileListViewModel {
         guard !toCopy.isEmpty else { return }
         pendingCopyURLs = toCopy
         pendingCopyDestination = dest
-        if AppSettings.shared.confirmBeforeMoveOrCopy {
+        if needsConfirmation(toCopy, operation: .copy, destination: dest) {
             showCopyConfirmation = true
         } else {
             confirmCopyItems()
@@ -1115,49 +1102,72 @@ final class FileListViewModel {
         let urls = pendingCopyURLs
         pendingCopyURLs = []
         pendingCopyDestination = nil
-        startFileOperation(urls: urls, operation: .copy, destination: dest)
+        transfer(urls, operation: .copy, to: dest)
     }
 
-    private func startFileOperation(
-        urls: [URL],
+    /// Asks about any name conflicts, then queues the operation. Nothing is
+    /// changed if the user cancels.
+    ///
+    /// `cutEntry` is the cut being pasted, if any. The operation may wait in
+    /// the queue, and if the user cuts or copies something else meanwhile, the
+    /// clipboard must be left alone when this one finishes.
+    private func transfer(
+        _ urls: [URL],
+        operation: FileOperationProgress.Operation,
+        to destination: URL,
+        cutEntry: ClipboardEntry? = nil
+    ) {
+        guard !urls.isEmpty, !isResolvingConflicts else { return }
+        isResolvingConflicts = true
+
+        Task {
+            let items = await TransferPlanner.plan(
+                sources: urls,
+                destination: destination,
+                operation: operation
+            ) { [weak self] conflict in
+                await ConflictPrompt.ask(conflict, operation: operation, in: self?.hostWindow)
+            }
+            isResolvingConflicts = false
+
+            guard let items, !items.isEmpty else { return }
+            enqueue(items, operation: operation, destination: destination, cutEntry: cutEntry)
+        }
+    }
+
+    private func enqueue(
+        _ items: [TransferItem],
         operation: FileOperationProgress.Operation,
         destination: URL,
-        overwrite: Bool = false,
-        clearCompletedCutItemsFromClipboard: Bool = false
+        cutEntry: ClipboardEntry?
     ) {
-        guard !urls.isEmpty, let fileOperationQueue else { return }
-
+        guard let fileOperationQueue else { return }
         errorMessage = nil
-        let sources = urls.sorted {
-            $0.path.localizedStandardCompare($1.path) == .orderedAscending
-        }
-        // The operation may wait in the queue, so remember which cut it came
-        // from: if the user cuts or copies something else meanwhile, the
-        // clipboard must be left alone when this one finishes.
-        let cutEntry = clearCompletedCutItemsFromClipboard ? clipboardService?.current : nil
 
         fileOperationQueue.enqueue(
-            sources: sources,
+            items: items,
             destination: destination,
-            operation: operation,
-            overwrite: overwrite
+            operation: operation
         ) { [weak self] result in
             guard let self else { return }
 
-            if let cutEntry, cutEntry.isCut, self.clipboardService?.current?.id == cutEntry.id {
+            if let cutEntry, self.clipboardService?.current?.id == cutEntry.id {
                 let remaining = cutEntry.urls.subtracting(result.completedSources)
                 if remaining.isEmpty {
                     self.clipboardService?.clearCurrent()
-                } else if !result.allSucceeded {
+                } else if !result.completedSources.isEmpty {
                     self.clipboardService?.replaceCurrent(urls: remaining)
                 }
             }
 
-            if let firstError = result.errors.first, result.completedSources.isEmpty {
+            if let firstError = result.errors.first, result.errors.count == 1, result.completedSources.isEmpty {
                 self.errorMessage = firstError
+            } else if !result.errors.isEmpty {
+                // `errorMessage` would replace the file list, which is still valid.
+                ConflictPrompt.showErrors(result.errors, in: self.hostWindow)
             }
 
-            if !result.completedSources.isEmpty || result.errors.isEmpty {
+            if !result.completedSources.isEmpty || self.errorMessage == nil {
                 Task { await self.reload() }
             }
         }

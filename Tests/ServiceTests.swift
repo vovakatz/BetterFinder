@@ -1,0 +1,137 @@
+import Foundation
+
+private func run(
+    _ operation: FileOperationProgress.Operation,
+    _ source: URL,
+    to destination: URL,
+    replacing: Bool = false,
+    isCancelled: @escaping @Sendable () -> Bool = { false },
+    progress: @escaping @Sendable (FileOperationProgress) -> Void = { _ in }
+) -> FileOperationResult {
+    FileOperationService().execute(
+        items: [TransferItem(source: source, destination: destination, replacing: replacing ? FileIdentity(of: destination) : nil)],
+        operation: operation,
+        isCancelled: isCancelled,
+        progress: progress
+    )
+}
+
+/// A flag the service's callbacks can share. The service calls them on one thread.
+private final class Flag: @unchecked Sendable {
+    nonisolated(unsafe) var isSet = false
+    nonisolated init() {}
+}
+
+private func hdiutil(_ arguments: [String]) throws {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+    process.arguments = arguments
+    process.standardOutput = FileHandle.nullDevice
+    try process.run()
+    process.waitUntilExit()
+    check(process.terminationStatus == 0, "hdiutil \(arguments.first ?? "")")
+}
+
+func runServiceTests() async {
+    await test("replace a file by copy") { box in
+        let source = try box.file("src/a", "new")
+        try box.file("dest/a", "old")
+        let result = run(.copy, source, to: box.url("dest/a"), replacing: true)
+        check(result.allSucceeded && result.completedSources == [source], "copy replace: succeeded")
+        check(box.read("dest/a") == "new" && box.read("src/a") == "new", "copy replace: contents")
+        check(box.names("dest") == ["a"], "copy replace: no leftovers")
+    }
+
+    await test("replace a file by move") { box in
+        let source = try box.file("src/a", "new")
+        try box.file("dest/a", "old")
+        let result = run(.move, source, to: box.url("dest/a"), replacing: true)
+        check(result.allSucceeded, "move replace: succeeded")
+        check(box.read("dest/a") == "new" && box.names("src").isEmpty, "move replace: moved")
+        check(box.names("dest") == ["a"], "move replace: no leftovers")
+    }
+
+    await test("replace a folder") { box in
+        try box.file("src/f/new.txt"); try box.file("dest/f/old.txt")
+        let result = run(.copy, box.url("src/f"), to: box.url("dest/f"), replacing: true)
+        check(result.allSucceeded, "folder replace: succeeded")
+        check(box.names("dest/f") == ["new.txt"] && box.names("dest") == ["f"], "folder replace: swapped whole")
+    }
+
+    await test("unexpected existing item") { box in
+        let source = try box.file("src/a", "new")
+        try box.file("dest/a", "old")
+        let result = run(.move, source, to: box.url("dest/a"))
+        check(result.errors.count == 1 && result.completedSources.isEmpty, "late conflict: reported")
+        check(box.read("dest/a") == "old" && box.read("src/a") == "new", "late conflict: both intact")
+    }
+
+    await test("folder replace that fails") { box in
+        try box.file("src/f/1"); try box.file("src/f/2")
+        try box.file("dest/f/old.txt", "old")
+        try box.chmod("src/f/2", 0)
+        let result = run(.copy, box.url("src/f"), to: box.url("dest/f"), replacing: true)
+        check(result.errors.count == 1, "failed replace: reported")
+        check(box.names("dest/f") == ["old.txt"] && box.read("dest/f/old.txt") == "old", "failed replace: old folder restored")
+        check(box.names("dest") == ["f"], "failed replace: no leftovers")
+    }
+
+    await test("folder replace that is cancelled") { box in
+        try box.file("src/f/1"); try box.file("src/f/2")
+        try box.file("dest/f/old.txt", "old")
+        let started = Flag()
+        let result = run(.copy, box.url("src/f"), to: box.url("dest/f"), replacing: true,
+                         isCancelled: { started.isSet },
+                         progress: { if $0.completedUnitCount > 0 { started.isSet = true } })
+        check(result.completedSources.isEmpty, "cancelled replace: not completed")
+        check(box.names("dest/f") == ["old.txt"], "cancelled replace: old folder restored")
+        check(box.names("dest") == ["f"], "cancelled replace: no leftovers")
+    }
+
+    await test("replacing an item with itself") { box in
+        let file = try box.file("dir/a", "only")
+        for operation in [FileOperationProgress.Operation.copy, .move] {
+            let result = run(operation, file, to: file, replacing: true)
+            check(result.errors.count == 1, "itself: reported")
+            check(box.read("dir/a") == "only" && box.names("dir") == ["a"], "itself: intact")
+        }
+    }
+
+    await test("replacing a folder that contains the source") { box in
+        try box.file("b/b/inner"); try box.file("b/other")
+        let result = run(.move, box.url("b/b"), to: box.url("b"), replacing: true)
+        check(result.errors.count == 1, "contains source: reported")
+        check(box.names("b") == ["b", "other"], "contains source: intact")
+    }
+
+    await test("keep both destination") { box in
+        let source = try box.file("src/a.txt", "new")
+        try box.file("dest/a.txt", "old")
+        let result = run(.copy, source, to: box.url("dest/a 2.txt"))
+        check(result.allSucceeded, "keep both: succeeded")
+        check(box.read("dest/a.txt") == "old" && box.read("dest/a 2.txt") == "new", "keep both: both present")
+    }
+
+    await test("move to another volume") { box in
+        let image = box.url("disk.dmg").path, mount = try box.folder("volume")
+        try hdiutil(["create", "-quiet", "-size", "10m", "-fs", "APFS", "-volname", "bftests", image])
+        try hdiutil(["attach", "-quiet", "-nobrowse", "-mountpoint", mount.path, image])
+        defer { try? hdiutil(["detach", "-quiet", "-force", mount.path]) }
+
+        let source = try box.file("src/a", "new")
+        try box.file("volume/a", "old")
+        let moved = run(.move, source, to: box.url("volume/a"), replacing: true)
+        check(moved.allSucceeded, "volume move: succeeded")
+        check(box.read("volume/a") == "new" && box.names("src").isEmpty, "volume move: moved")
+
+        let stuck = try box.file("locked/b", "keep")
+        try box.file("volume/b", "old")
+        try box.chmod("locked", 0o555)
+        defer { try? box.chmod("locked", 0o755) }
+        let failed = run(.move, stuck, to: box.url("volume/b"), replacing: true)
+        check(failed.errors.count == 1, "undeletable original: reported")
+        check(box.read("volume/b") == "keep", "undeletable original: copy kept")
+        check(box.read("locked/b") == "keep", "undeletable original: still there")
+        check(!box.names("volume").contains { $0.contains(".betterfinder-") }, "undeletable original: no leftovers")
+    }
+}

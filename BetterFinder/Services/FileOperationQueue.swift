@@ -3,13 +3,14 @@ import Foundation
 /// A copy or move request, either waiting in a `FileOperationQueue` or running.
 struct QueuedFileOperation: Identifiable {
     let id = UUID()
-    let sources: [URL]
+    let items: [TransferItem]
     let destination: URL
     let operation: FileOperationProgress.Operation
-    let overwrite: Bool
     /// Called on the main actor once the operation has run, including after a
     /// cancel. Not called for an operation removed from the queue before it started.
     let onFinish: (FileOperationResult) -> Void
+
+    var sources: [URL] { items.map(\.source) }
 
     /// "“Vacation 2025”" for a single item, "3 items" otherwise.
     private var itemsPhrase: String {
@@ -59,18 +60,16 @@ final class FileOperationQueue {
     }
 
     func enqueue(
-        sources: [URL],
+        items: [TransferItem],
         destination: URL,
         operation: FileOperationProgress.Operation,
-        overwrite: Bool,
         onFinish: @escaping (FileOperationResult) -> Void
     ) {
-        guard !sources.isEmpty else { return }
+        guard !items.isEmpty else { return }
         pending.append(QueuedFileOperation(
-            sources: sources,
+            items: items,
             destination: destination,
             operation: operation,
-            overwrite: overwrite,
             onFinish: onFinish
         ))
         startNextIfIdle()
@@ -101,17 +100,13 @@ final class FileOperationQueue {
 
         let service = service
         let id = next.id
-        let sources = next.sources
-        let destination = next.destination
+        let items = next.items
         let operation = next.operation
-        let overwrite = next.overwrite
 
         task = Task.detached(priority: .utility) { [weak self] in
             let result = service.execute(
-                sources: sources,
-                to: destination,
+                items: items,
                 operation: operation,
-                overwrite: overwrite,
                 isCancelled: { Task.isCancelled }
             ) { progress in
                 DispatchQueue.main.async {

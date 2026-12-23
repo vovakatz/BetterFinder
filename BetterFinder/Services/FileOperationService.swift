@@ -90,6 +90,7 @@ struct FileOperationService: Sendable {
     private struct RootPlan: Sendable {
         let source: URL
         let destination: URL
+        let replacing: FileIdentity?
         let nodes: [PlannedNode]
         let usesDirectMove: Bool
         let requiresCleanup: Bool
@@ -99,6 +100,9 @@ struct FileOperationService: Sendable {
     private enum FileOperationError: LocalizedError {
         case destinationInsideSource
         case destinationExists(String)
+        case replacesSource(String)
+        case leftoverOldItem(hiddenName: String)
+        case oldItemNotRestored(hiddenName: String, reason: String)
 
         var errorDescription: String? {
             switch self {
@@ -106,36 +110,32 @@ struct FileOperationService: Sendable {
                 return "You can't copy or move a folder into itself."
             case .destinationExists(let name):
                 return "An item named “\(name)” already exists in the destination."
+            case .replacesSource(let name):
+                return "“\(name)” can't be replaced, because it is or contains the item being transferred."
+            case .leftoverOldItem(let hiddenName):
+                return "The new item is in place, but the old one couldn't be deleted. It is hidden in the same folder as “\(hiddenName)”."
+            case .oldItemNotRestored(let hiddenName, let reason):
+                return "\(reason) The item being replaced couldn't be put back. It is hidden in the same folder as “\(hiddenName)”."
             }
         }
     }
 
     nonisolated func execute(
-        sources: [URL],
-        to destinationDirectory: URL,
+        items: [TransferItem],
         operation: FileOperationProgress.Operation,
-        overwrite: Bool = false,
         isCancelled: @escaping @Sendable () -> Bool = { false },
         progress: @escaping @Sendable (FileOperationProgress) -> Void
     ) -> FileOperationResult {
         let fileManager = FileManager.default
-        let sortedSources = sources.sorted {
-            $0.path.localizedStandardCompare($1.path) == .orderedAscending
-        }
-
         var completedSources: Set<URL> = []
         var errors: [String] = []
         var plans: [RootPlan] = []
 
-        for source in sortedSources {
+        for item in items {
             do {
-                plans.append(try makePlan(
-                    for: source,
-                    destinationDirectory: destinationDirectory,
-                    operation: operation
-                ))
+                plans.append(try makePlan(for: item, operation: operation))
             } catch {
-                errors.append(errorMessage(for: operation, source: source, error: error))
+                errors.append(errorMessage(for: operation, source: item.source, error: error))
             }
         }
 
@@ -150,104 +150,124 @@ struct FileOperationService: Sendable {
             statusMessage: "Preparing..."
         ))
 
-        planLoop: for plan in plans {
+        func report(_ currentItemName: String?, status: String? = nil) {
+            progress(FileOperationProgress(
+                operation: operation,
+                completedUnitCount: completedUnitCount,
+                totalUnitCount: totalUnitCount,
+                currentItemName: currentItemName,
+                statusMessage: status
+            ))
+        }
+
+        for plan in plans {
             if isCancelled() { break }
 
-            // Partial-transfer cleanup deletes `plan.destination`, so it must
-            // only run once that path holds nothing but what this plan wrote.
-            var ownsDestination = false
+            // Undoing a failed transfer deletes `plan.destination`, so it must
+            // only run while that path holds nothing but a partial copy.
+            var canUndo = false
+            var oldItem: URL?
 
             do {
-                if itemExists(at: plan.destination, fileManager: fileManager) {
-                    guard overwrite else {
+                if let existing = FileIdentity(of: plan.destination) {
+                    // Something else may have taken the name while this waited in the queue.
+                    guard existing == plan.replacing else {
                         throw FileOperationError.destinationExists(plan.destination.lastPathComponent)
                     }
-                    try fileManager.removeItem(at: plan.destination)
+                    guard !FileIdentity.withAncestors(of: [plan.source]).contains(existing) else {
+                        throw FileOperationError.replacesSource(plan.destination.lastPathComponent)
+                    }
+                    oldItem = try setAside(plan.destination, fileManager: fileManager)
                 }
-                ownsDestination = true
+                canUndo = true
 
                 if plan.usesDirectMove {
                     try fileManager.moveItem(at: plan.source, to: plan.destination)
+                    canUndo = false
                     completedUnitCount += plan.progressUnitCount
-                    progress(FileOperationProgress(
-                        operation: operation,
-                        completedUnitCount: completedUnitCount,
-                        totalUnitCount: totalUnitCount,
-                        currentItemName: plan.source.lastPathComponent,
-                        statusMessage: nil
-                    ))
-                    completedSources.insert(plan.source)
+                    report(plan.source.lastPathComponent)
+                } else {
+                    for node in plan.nodes {
+                        if isCancelled() { throw CancellationError() }
+
+                        switch node.kind {
+                        case .directory:
+                            try fileManager.createDirectory(at: node.destination, withIntermediateDirectories: true)
+                        case .item:
+                            let parentDirectory = node.destination.deletingLastPathComponent()
+                            try fileManager.createDirectory(at: parentDirectory, withIntermediateDirectories: true)
+                            try fileManager.copyItem(at: node.source, to: node.destination)
+                        }
+
+                        completedUnitCount += 1
+                        report(node.source.lastPathComponent)
+                    }
+                    // The copy is complete. Deleting the original can fail
+                    // partway, so from here on the copy must be kept.
+                    canUndo = false
+                }
+            } catch {
+                var failure: Error? = error is CancellationError ? nil : error
+                var isOldItemHidden = false
+                if canUndo {
+                    do {
+                        try undo(plan, restoring: oldItem, fileManager: fileManager)
+                    } catch {
+                        failure = FileOperationError.oldItemNotRestored(
+                            hiddenName: oldItem?.lastPathComponent ?? plan.destination.lastPathComponent,
+                            reason: failure?.localizedDescription ?? "The operation was cancelled."
+                        )
+                        isOldItemHidden = true
+                    }
+                }
+                if let failure {
+                    let message = errorMessage(for: operation, source: plan.source, error: failure)
+                    errors.insert(message, at: isOldItemHidden ? 0 : errors.count)
+                }
+                continue
+            }
+
+            if let oldItem {
+                do {
+                    try fileManager.removeItem(at: oldItem)
+                } catch {
+                    // First, so a long list of errors can't push out the hidden name.
+                    errors.insert(errorMessage(
+                        for: operation,
+                        source: plan.source,
+                        error: FileOperationError.leftoverOldItem(hiddenName: oldItem.lastPathComponent)
+                    ), at: 0)
+                }
+            }
+
+            if plan.requiresCleanup {
+                report(nil, status: "Cleaning up originals...")
+                do {
+                    try fileManager.removeItem(at: plan.source)
+                } catch {
+                    errors.append(errorMessage(for: operation, source: plan.source, error: error))
                     continue
                 }
-
-                for node in plan.nodes {
-                    if isCancelled() {
-                        try? cleanupPartialTransfer(at: plan.destination, fileManager: fileManager)
-                        break planLoop
-                    }
-
-                    switch node.kind {
-                    case .directory:
-                        try fileManager.createDirectory(at: node.destination, withIntermediateDirectories: true)
-                    case .item:
-                        let parentDirectory = node.destination.deletingLastPathComponent()
-                        try fileManager.createDirectory(at: parentDirectory, withIntermediateDirectories: true)
-                        try fileManager.copyItem(at: node.source, to: node.destination)
-                    }
-
-                    completedUnitCount += 1
-                    progress(FileOperationProgress(
-                        operation: operation,
-                        completedUnitCount: completedUnitCount,
-                        totalUnitCount: totalUnitCount,
-                        currentItemName: node.source.lastPathComponent,
-                        statusMessage: nil
-                    ))
-                }
-
-                if isCancelled() { break }
-
-                if plan.requiresCleanup {
-                    progress(FileOperationProgress(
-                        operation: operation,
-                        completedUnitCount: completedUnitCount,
-                        totalUnitCount: totalUnitCount,
-                        currentItemName: nil,
-                        statusMessage: "Cleaning up originals..."
-                    ))
-                    try fileManager.removeItem(at: plan.source)
-                    completedUnitCount += 1
-                    progress(FileOperationProgress(
-                        operation: operation,
-                        completedUnitCount: completedUnitCount,
-                        totalUnitCount: totalUnitCount,
-                        currentItemName: plan.source.lastPathComponent,
-                        statusMessage: nil
-                    ))
-                }
-
-                completedSources.insert(plan.source)
-            } catch {
-                if ownsDestination && !plan.usesDirectMove {
-                    try? cleanupPartialTransfer(at: plan.destination, fileManager: fileManager)
-                }
-                errors.append(errorMessage(for: operation, source: plan.source, error: error))
+                completedUnitCount += 1
+                report(plan.source.lastPathComponent)
             }
+
+            completedSources.insert(plan.source)
         }
 
         return FileOperationResult(completedSources: completedSources, errors: errors)
     }
 
     private nonisolated func makePlan(
-        for source: URL,
-        destinationDirectory: URL,
+        for item: TransferItem,
         operation: FileOperationProgress.Operation
     ) throws -> RootPlan {
-        let destination = destinationDirectory.appendingPathComponent(source.lastPathComponent)
+        let source = item.source
+        let destination = item.destination
         let values = try source.resourceValues(forKeys: [.isDirectoryKey])
         let isDirectory = values.isDirectory ?? false
 
-        if isDirectory && isSameOrDescendant(destination, of: source) {
+        if isDirectory && destination.isSameOrInside(source) {
             throw FileOperationError.destinationInsideSource
         }
 
@@ -257,12 +277,13 @@ struct FileOperationService: Sendable {
             isDirectory: isDirectory
         )
 
-        let usesDirectMove = isMove(operation) && isSameVolume(source, destinationDirectory)
+        let usesDirectMove = isMove(operation) && isSameVolume(source, destination.deletingLastPathComponent())
         let requiresCleanup = isMove(operation) && !usesDirectMove
 
         return RootPlan(
             source: source,
             destination: destination,
+            replacing: item.replacing,
             nodes: nodes,
             usesDirectMove: usesDirectMove,
             requiresCleanup: requiresCleanup,
@@ -308,15 +329,45 @@ struct FileOperationService: Sendable {
         return nodes
     }
 
-    private nonisolated func cleanupPartialTransfer(at destination: URL, fileManager: FileManager) throws {
-        guard itemExists(at: destination, fileManager: fileManager) else { return }
-        try fileManager.removeItem(at: destination)
+    /// Hides an item that is about to be replaced, so it can be put back if
+    /// the transfer doesn't finish.
+    private nonisolated func setAside(_ url: URL, fileManager: FileManager) throws -> URL {
+        // Leaves out most of a long name, since names are limited to 255 bytes.
+        let name = url.lastPathComponent.prefix(40)
+        let hidden = url.deletingLastPathComponent()
+            .appendingPathComponent(".\(name).betterfinder-\(UUID().uuidString)")
+        try fileManager.moveItem(at: url, to: hidden)
+        return hidden
     }
 
-    /// Unlike `fileExists(atPath:)`, this doesn't follow a symlink, so a
-    /// broken link still counts as an item in the way.
-    private nonisolated func itemExists(at url: URL, fileManager: FileManager) -> Bool {
-        (try? fileManager.attributesOfItem(atPath: url.path)) != nil
+    /// Removes a partial transfer and puts back the item it was replacing.
+    /// Throws only if that item couldn't be put back.
+    private nonisolated func undo(_ plan: RootPlan, restoring oldItem: URL?, fileManager: FileManager) throws {
+        // A direct move leaves nothing behind when it fails.
+        let hasPartialCopy = !plan.usesDirectMove && plan.destination.itemExists
+
+        guard let oldItem else {
+            if hasPartialCopy { removePartialCopy(at: plan.destination, fileManager: fileManager) }
+            return
+        }
+
+        // The old item goes back first, in case the partial copy can't be deleted.
+        let partialCopy = hasPartialCopy ? try setAside(plan.destination, fileManager: fileManager) : nil
+        try fileManager.moveItem(at: oldItem, to: plan.destination)
+        if let partialCopy { removePartialCopy(at: partialCopy, fileManager: fileManager) }
+    }
+
+    /// Copies of locked files are locked too, which blocks deleting them.
+    private nonisolated func removePartialCopy(at url: URL, fileManager: FileManager) {
+        guard (try? fileManager.removeItem(at: url)) == nil else { return }
+
+        let contents = (try? fileManager.subpathsOfDirectory(atPath: url.path)) ?? []
+        for path in [url.path] + contents.map({ url.appendingPathComponent($0).path }) {
+            var info = stat()
+            guard lstat(path, &info) == 0, info.st_flags & UInt32(UF_IMMUTABLE) != 0 else { continue }
+            lchflags(path, info.st_flags & ~UInt32(UF_IMMUTABLE))
+        }
+        try? fileManager.removeItem(at: url)
     }
 
     private nonisolated func isSameVolume(_ source: URL, _ destinationDirectory: URL) -> Bool {
@@ -328,13 +379,6 @@ struct FileOperationService: Sendable {
         }
 
         return sourceIdentifier == destinationIdentifier
-    }
-
-    private nonisolated func isSameOrDescendant(_ candidate: URL, of ancestor: URL) -> Bool {
-        // `path` drops a folder URL's trailing slash, which would break the prefix check.
-        let candidatePath = candidate.standardizedFileURL.path
-        let ancestorPath = ancestor.standardizedFileURL.path
-        return candidatePath == ancestorPath || candidatePath.hasPrefix(ancestorPath + "/")
     }
 
     private nonisolated func errorMessage(

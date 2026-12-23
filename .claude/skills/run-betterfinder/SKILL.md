@@ -250,7 +250,7 @@ done
 
 ## Test
 
-There is no test suite. Verify changes with the driver.
+`Tests/run.sh` covers only the copy/move logic. Verify everything else with the driver.
 
 ## Gotchas
 
