@@ -43,8 +43,15 @@ class GitService {
     var behindCount: Int = 0
     var hasRemote: Bool = false
     var isPushing = false
+    var isCommitting = false
     var lastError: String?
+    /// True while a repo's contents are loading.
     var isLoading = false
+
+    private var directory: URL?
+    /// Goes up with every refresh, so a slow one can tell it has been replaced.
+    private var refreshID = 0
+    private var lastWrite: Task<ProcessResult, Never>?
 
     var stagedEntries: [GitStatusEntry] {
         statusEntries.filter(\.isStaged)
@@ -56,117 +63,137 @@ class GitService {
 
     // MARK: - Refresh
 
-    func refresh(for directory: URL) {
-        isLoading = true
-        lastError = nil
+    /// Shows the repo containing `directory`. If another refresh starts before
+    /// this one finishes, this one's results are dropped.
+    func refresh(for directory: URL) async {
+        self.directory = directory
+        refreshID += 1
+        let id = refreshID
 
-        // Guard against non-file URLs (e.g. network://) — Process throws an
-        // uncatchable NSException when given a non-file currentDirectoryURL,
-        // which corrupts SwiftUI state and crashes on the next update.
-        let root = directory.isFileURL ? findRepoRoot(for: directory) : nil
-        repoRoot = root
+        let root = await findRepoRoot(for: directory)
+        guard id == refreshID else { return }
 
+        // Don't leave the previous repo on screen, where its buttons still work.
+        if root != repoRoot { clear() }
         guard let root else {
-            currentBranch = ""
-            statusEntries = []
-            recentCommits = []
-            aheadCount = 0
-            behindCount = 0
-            hasRemote = false
             isLoading = false
             return
         }
 
-        currentBranch = loadBranch(at: root)
-        loadRemoteStatus(at: root)
-        statusEntries = loadStatus(at: root)
-        recentCommits = loadLog(at: root)
+        isLoading = true
+        async let branch = loadBranch(at: root)
+        async let remote = loadRemoteStatus(at: root)
+        async let status = loadStatus(at: root)
+        async let log = loadLog(at: root)
+        let loaded = await (branch: branch, remote: remote, status: status, log: log)
+        guard id == refreshID else { return }
+
+        repoRoot = root
+        currentBranch = loaded.branch
+        hasRemote = loaded.remote.hasRemote
+        aheadCount = loaded.remote.ahead
+        behindCount = loaded.remote.behind
+        statusEntries = loaded.status
+        recentCommits = loaded.log
         isLoading = false
+    }
+
+    private func clear() {
+        repoRoot = nil
+        currentBranch = ""
+        statusEntries = []
+        recentCommits = []
+        aheadCount = 0
+        behindCount = 0
+        hasRemote = false
     }
 
     // MARK: - Write Operations
 
-    func stageFile(path: String) {
-        guard let root = repoRoot else { return }
-        runGit(["add", "--", path], at: root)
-        statusEntries = loadStatus(at: root)
+    func stageFile(path: String) async {
+        await write(["add", "--", path])
     }
 
-    func unstageFile(path: String) {
-        guard let root = repoRoot else { return }
-        runGit(["reset", "HEAD", "--", path], at: root)
-        statusEntries = loadStatus(at: root)
+    func unstageFile(path: String) async {
+        await write(["reset", "HEAD", "--", path])
     }
 
-    func stageAll() {
-        guard let root = repoRoot else { return }
-        runGit(["add", "-A"], at: root)
-        statusEntries = loadStatus(at: root)
+    func stageAll() async {
+        await write(["add", "-A"])
     }
 
-    func unstageAll() {
-        guard let root = repoRoot else { return }
-        runGit(["reset", "HEAD"], at: root)
-        statusEntries = loadStatus(at: root)
+    func unstageAll() async {
+        await write(["reset", "HEAD"])
     }
 
-    func commit(message: String) -> Bool {
-        guard let root = repoRoot else { return false }
-        let (_, exitCode) = runGit(["commit", "-m", message], at: root)
-        if exitCode == 0 {
-            statusEntries = loadStatus(at: root)
-            recentCommits = loadLog(at: root)
-            loadRemoteStatus(at: root)
-            return true
-        }
-        return false
+    func commit(message: String) async -> Bool {
+        isCommitting = true
+        defer { isCommitting = false }
+        return await write(["commit", "-m", message])
     }
 
-    func push() {
+    func push() async {
         guard let root = repoRoot else { return }
         isPushing = true
-        let (_, exitCode) = runGit(["push"], at: root)
+        _ = await lastWrite?.value
+        let result = await runGit(["push"], at: root)
         isPushing = false
-        if exitCode == 0 {
-            loadRemoteStatus(at: root)
+        await finishWrite(result)
+    }
+
+    /// Runs a command that changes the index, after any earlier ones: git
+    /// refuses to run two at once.
+    @discardableResult
+    private func write(_ arguments: [String]) async -> Bool {
+        guard let root = repoRoot else { return false }
+        let previous = lastWrite
+        let task = Task {
+            _ = await previous?.value
+            return await self.runGit(arguments, at: root)
         }
+        lastWrite = task
+        let result = await task.value
+        await finishWrite(result)
+        return result.exitCode == 0
+    }
+
+    private func finishWrite(_ result: ProcessResult) async {
+        // git explains some failures, such as an empty commit, on stdout.
+        lastError = result.exitCode == 0 ? nil : (result.stderr.isEmpty ? result.stdout : result.stderr)
+        // The user may have changed folders meanwhile, so refresh the current one.
+        if let directory { await refresh(for: directory) }
     }
 
     // MARK: - Read Operations (git CLI)
 
-    private func findRepoRoot(for directory: URL) -> URL? {
-        let (output, exitCode) = runGit(["rev-parse", "--show-toplevel"], at: directory)
+    private func findRepoRoot(for directory: URL) async -> URL? {
+        let (output, exitCode) = await gitOutput(["rev-parse", "--show-toplevel"], at: directory)
         guard exitCode == 0, !output.isEmpty else { return nil }
         return URL(fileURLWithPath: output)
     }
 
-    private func loadBranch(at root: URL) -> String {
-        let (output, exitCode) = runGit(["rev-parse", "--abbrev-ref", "HEAD"], at: root)
+    private func loadBranch(at root: URL) async -> String {
+        let (output, exitCode) = await gitOutput(["rev-parse", "--abbrev-ref", "HEAD"], at: root)
         guard exitCode == 0 else { return "HEAD" }
         return output.isEmpty ? "HEAD" : output
     }
 
-    private func loadRemoteStatus(at root: URL) {
+    private func loadRemoteStatus(at root: URL) async -> (hasRemote: Bool, ahead: Int, behind: Int) {
         // Check if a remote tracking branch exists
-        let (upstream, upstreamExit) = runGit(
+        let (upstream, upstreamExit) = await gitOutput(
             ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
             at: root
         )
-        hasRemote = upstreamExit == 0 && !upstream.isEmpty
+        guard upstreamExit == 0, !upstream.isEmpty else { return (false, 0, 0) }
 
-        if hasRemote {
-            let (ahead, _) = runGit(["rev-list", "--count", "@{u}..HEAD"], at: root)
-            aheadCount = Int(ahead) ?? 0
-            let (behind, _) = runGit(["rev-list", "--count", "HEAD..@{u}"], at: root)
-            behindCount = Int(behind) ?? 0
-        } else {
-            aheadCount = 0
-            behindCount = 0
-        }
+        let (ahead, _) = await gitOutput(["rev-list", "--count", "@{u}..HEAD"], at: root)
+        let (behind, _) = await gitOutput(["rev-list", "--count", "HEAD..@{u}"], at: root)
+        return (true, Int(ahead) ?? 0, Int(behind) ?? 0)
     }
 
-    private func loadStatus(at root: URL) -> [GitStatusEntry] {
-        let (output, exitCode) = runGit(["status", "--porcelain=v1"], at: root)
+    private func loadStatus(at root: URL) async -> [GitStatusEntry] {
+        // Without the lock, a refresh can't make a stage or commit fail.
+        let (output, exitCode) = await gitOutput(["--no-optional-locks", "status", "--porcelain=v1"], at: root)
         guard exitCode == 0 else { return [] }
 
         var entries: [GitStatusEntry] = []
@@ -207,9 +234,9 @@ class GitService {
         }
     }
 
-    private func loadLog(at root: URL) -> [GitCommitInfo] {
+    private func loadLog(at root: URL) async -> [GitCommitInfo] {
         let format = "%H%n%h%n%s%n%an%n%aI"
-        let (output, exitCode) = runGit(["log", "--format=\(format)", "-20"], at: root)
+        let (output, exitCode) = await gitOutput(["log", "--format=\(format)", "-20"], at: root)
         guard exitCode == 0, !output.isEmpty else { return [] }
 
         let lines = output.components(separatedBy: "\n")
@@ -238,37 +265,12 @@ class GitService {
 
     // MARK: - Git Process Runner
 
-    @discardableResult
-    private func runGit(_ arguments: [String], at directory: URL) -> (String, Int32) {
-        // Setting Process.currentDirectoryURL to a non-file URL throws an
-        // Objective-C NSException that Swift's `try` cannot catch.
-        guard directory.isFileURL else { return ("", -1) }
+    private func gitOutput(_ arguments: [String], at directory: URL) async -> (String, Int32) {
+        let result = await runGit(arguments, at: directory)
+        return (result.stdout.trimmingCharacters(in: .whitespacesAndNewlines), result.exitCode)
+    }
 
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-        process.arguments = arguments
-        process.currentDirectoryURL = directory
-
-        let pipe = Pipe()
-        process.standardOutput = pipe
-        process.standardError = pipe
-
-        do {
-            try process.run()
-            process.waitUntilExit()
-        } catch {
-            lastError = error.localizedDescription
-            return ("", -1)
-        }
-
-        let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        let output = String(data: data, encoding: .utf8)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-
-        if process.terminationStatus != 0 && !output.isEmpty {
-            lastError = output
-        }
-
-        return (output, process.terminationStatus)
+    private func runGit(_ arguments: [String], at directory: URL) async -> ProcessResult {
+        await ProcessRunner.run("/usr/bin/git", arguments: arguments, currentDirectory: directory)
     }
 }

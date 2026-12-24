@@ -10,7 +10,7 @@ struct GitWidgetView: View {
         VStack(spacing: 0) {
             WidgetHeaderView(widgetType: $widgetType) {
                 Button {
-                    gitService.refresh(for: currentDirectory)
+                    Task { await gitService.refresh(for: currentDirectory) }
                 } label: {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 10))
@@ -21,13 +21,19 @@ struct GitWidgetView: View {
             .fixedSize(horizontal: false, vertical: true)
 
             if gitService.repoRoot == nil {
-                notARepoView
+                if gitService.isLoading {
+                    ProgressView()
+                        .controlSize(.small)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    notARepoView
+                }
             } else {
                 repoContentView
             }
         }
         .task(id: currentDirectory) {
-            gitService.refresh(for: currentDirectory)
+            await gitService.refresh(for: currentDirectory)
         }
     }
 
@@ -100,18 +106,21 @@ struct GitWidgetView: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
             } else {
-                ForEach(gitService.statusEntries) { entry in
-                    statusRow(entry)
+                // Lazy, because a repo can have thousands of changes.
+                LazyVStack(alignment: .leading, spacing: 0) {
+                    ForEach(gitService.statusEntries) { entry in
+                        statusRow(entry)
+                    }
                 }
 
                 HStack(spacing: 6) {
                     Button("Stage All") {
-                        gitService.stageAll()
+                        Task { await gitService.stageAll() }
                     }
                     .disabled(gitService.unstagedEntries.isEmpty)
 
                     Button("Unstage All") {
-                        gitService.unstageAll()
+                        Task { await gitService.unstageAll() }
                     }
                     .disabled(gitService.stagedEntries.isEmpty)
                 }
@@ -137,10 +146,12 @@ struct GitWidgetView: View {
             Spacer()
 
             Button {
-                if entry.isStaged {
-                    gitService.unstageFile(path: entry.path)
-                } else {
-                    gitService.stageFile(path: entry.path)
+                Task {
+                    if entry.isStaged {
+                        await gitService.unstageFile(path: entry.path)
+                    } else {
+                        await gitService.stageFile(path: entry.path)
+                    }
                 }
             } label: {
                 Image(systemName: entry.isStaged ? "minus.circle" : "plus.circle")
@@ -166,16 +177,20 @@ struct GitWidgetView: View {
             HStack {
                 Spacer()
                 Button("Commit (\(gitService.stagedEntries.count))") {
-                    if gitService.commit(message: commitMessage) {
-                        commitMessage = ""
+                    let message = commitMessage
+                    Task {
+                        // Keep anything typed while the commit ran.
+                        if await gitService.commit(message: message), commitMessage == message {
+                            commitMessage = ""
+                        }
                     }
                 }
                 .controlSize(.small)
-                .disabled(gitService.stagedEntries.isEmpty || commitMessage.isEmpty)
+                .disabled(gitService.stagedEntries.isEmpty || commitMessage.isEmpty || gitService.isCommitting)
 
                 if gitService.hasRemote {
                     Button {
-                        gitService.push()
+                        Task { await gitService.push() }
                     } label: {
                         HStack(spacing: 3) {
                             if gitService.isPushing {

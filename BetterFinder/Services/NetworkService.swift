@@ -82,7 +82,7 @@ final class NetworkService {
             smbURL = "//\(cleanHost)"
         }
 
-        let result = await runProcess("/usr/bin/smbutil", arguments: ["view", smbURL])
+        let result = await ProcessRunner.run("/usr/bin/smbutil", arguments: ["view", smbURL])
 
         // Check for auth errors
         if result.exitCode != 0 {
@@ -118,41 +118,6 @@ final class NetworkService {
         return parsed
     }
 
-    private struct ProcessResult {
-        let stdout: String
-        let stderr: String
-        let exitCode: Int32
-    }
-
-    private func runProcess(_ path: String, arguments: [String]) async -> ProcessResult {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async {
-                let process = Process()
-                let stdoutPipe = Pipe()
-                let stderrPipe = Pipe()
-                process.executableURL = URL(filePath: path)
-                process.arguments = arguments
-                process.standardOutput = stdoutPipe
-                process.standardError = stderrPipe
-
-                do {
-                    try process.run()
-                    process.waitUntilExit()
-                    let outData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-                    let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-                    let result = ProcessResult(
-                        stdout: String(data: outData, encoding: .utf8) ?? "",
-                        stderr: String(data: errData, encoding: .utf8) ?? "",
-                        exitCode: process.terminationStatus
-                    )
-                    continuation.resume(returning: result)
-                } catch {
-                    continuation.resume(returning: ProcessResult(stdout: "", stderr: error.localizedDescription, exitCode: -1))
-                }
-            }
-        }
-    }
-
     // MARK: - Mounting
 
     func mountShare(url: URL, credentials: NetworkCredentials? = nil) async -> URL? {
@@ -170,7 +135,7 @@ final class NetworkService {
 
         // Use AppleScript "mount volume" which mounts silently with embedded credentials
         let script = "mount volume \"\(mountURLString)\""
-        let result = await runProcess("/usr/bin/osascript", arguments: ["-e", script])
+        let result = await ProcessRunner.run("/usr/bin/osascript", arguments: ["-e", script])
 
         if result.exitCode == 0 {
             // osascript returns the mount path like "file Macintosh HD:Volumes:sharename:"

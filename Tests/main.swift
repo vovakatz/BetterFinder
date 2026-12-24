@@ -63,5 +63,6 @@ struct Sandbox {
 await runPlannerTests()
 await runServiceTests()
 await runEndToEndTests()
+await runGitTests()
 print("\(checks - failures)/\(checks) checks passed")
 exit(failures == 0 ? 0 : 1)

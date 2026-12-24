@@ -1,0 +1,89 @@
+import Foundation
+
+private func sh(_ script: String, in directory: URL) async -> ProcessResult {
+    await ProcessRunner.run("/bin/sh", arguments: ["-c", script], currentDirectory: directory)
+}
+
+private func makeRepo(_ box: Sandbox, _ name: String) async throws -> URL {
+    let url = try box.folder(name)
+    let setup = await sh("""
+        git init -q -b main . && git config user.name Test && git config user.email test@example.com \
+        && git config commit.gpgsign false && git config core.hooksPath .git/hooks \
+        && echo a > first.txt && git add . && git commit -q -m "start \(name)"
+        """, in: url)
+    check(setup.exitCode == 0, "\(name): set up \(setup.stderr)")
+    return url
+}
+
+func runGitTests() async {
+    await test("process runner") { box in
+        // Each stream is far more than a pipe holds.
+        let big = await sh("head -c 1000000 /dev/zero | tr '\\0' e >&2; head -c 1000000 /dev/zero | tr '\\0' o; exit 3", in: box.root)
+        check(big.stdout.count == 1_000_000 && big.stderr.count == 1_000_000, "runner: reads all of both streams")
+        check(big.exitCode == 3, "runner: exit code")
+
+        let missing = await ProcessRunner.run("/no/such/tool", arguments: [])
+        check(missing.exitCode == -1 && !missing.stderr.isEmpty, "runner: missing tool reported")
+        let remote = await ProcessRunner.run("/bin/ls", arguments: [], currentDirectory: URL(string: "network://host")!)
+        check(remote.exitCode == -1, "runner: non-file folder refused")
+    }
+
+    await test("git status larger than a pipe") { box in
+        let repo = try await makeRepo(box, "big")
+        _ = await sh("for i in $(seq 1500); do : > untracked-file-with-a-long-enough-name-to-fill-the-pipe-$i; done", in: repo)
+        let git = GitService()
+        await git.refresh(for: repo)
+        check(git.unstagedEntries.count == 1500, "big status: all listed")
+        check(git.currentBranch == "main" && git.recentCommits.count == 1 && !git.isLoading, "big status: rest loaded")
+    }
+
+    await test("git writes at the same time") { box in
+        let repo = try await makeRepo(box, "writes")
+        for i in 0..<12 { try box.file("writes/new\(i)") }
+        let git = GitService()
+        await git.refresh(for: repo)
+        await withTaskGroup(of: Void.self) { group in
+            for i in 0..<12 { group.addTask { await git.stageFile(path: "new\(i)") } }
+        }
+        check(git.stagedEntries.count == 12 && git.unstagedEntries.isEmpty, "writes: all staged")
+
+        let committed = await git.commit(message: "add files")
+        check(committed && git.statusEntries.isEmpty, "commit: done")
+        check(git.recentCommits.first?.message == "add files", "commit: in the log")
+        let again = await git.commit(message: "nothing")
+        check(!again && git.lastError?.isEmpty == false && !git.isCommitting, "empty commit: reported")
+    }
+
+    await test("git results for a folder already left") { box in
+        let slow = try await makeRepo(box, "slow"), fast = try await makeRepo(box, "fast")
+        let plain = try box.folder("plain")
+        // Listing 3,000 files makes this refresh finish last.
+        _ = await sh("for i in $(seq 3000); do : > f$i; done", in: slow)
+        let git = GitService()
+
+        async let first: Void = git.refresh(for: slow)
+        await Task.yield()
+        await git.refresh(for: fast)
+        await first
+        check(git.recentCommits.first?.message == "start fast" && git.statusEntries.isEmpty, "left repo: newer one kept")
+
+        async let second: Void = git.refresh(for: slow)
+        await Task.yield()
+        await git.refresh(for: plain)
+        await second
+        check(git.repoRoot == nil && git.statusEntries.isEmpty && !git.isLoading, "left repo: cleared outside a repo")
+
+        await git.refresh(for: URL(string: "network://host")!)
+        check(git.repoRoot == nil && !git.isLoading, "network folder: not a repo")
+    }
+
+    await test("git push") { box in
+        let repo = try await makeRepo(box, "push")
+        _ = await sh("git init -q --bare ../remote.git && git remote add origin ../remote.git && git push -q -u origin main && echo b > b && git add . && git commit -q -m two", in: repo)
+        let git = GitService()
+        await git.refresh(for: repo)
+        check(git.hasRemote && git.aheadCount == 1, "push: one ahead")
+        await git.push()
+        check(git.aheadCount == 0 && !git.isPushing && git.lastError == nil, "push: sent")
+    }
+}

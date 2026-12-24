@@ -1015,53 +1015,29 @@ final class FileListViewModel {
 
         let archiveURL = directory.appendingPathComponent(archiveName)
 
-        Task.detached {
-            do {
-                if sortedURLs.count == 1 {
-                    // Single item: use ditto directly
-                    let process = Process()
-                    process.executableURL = URL(fileURLWithPath: "/usr/bin/ditto")
-                    process.arguments = ["-c", "-k", "--sequesterRsrc", "--keepParent",
-                                         sortedURLs[0].path, archiveURL.path]
-                    let errorPipe = Pipe()
-                    process.standardError = errorPipe
-                    try process.run()
-                    process.waitUntilExit()
-
-                    if process.terminationStatus != 0 {
-                        let errorData = errorPipe.fileHandleForReading.readDataToEndOfFile()
-                        let msg = String(data: errorData, encoding: .utf8) ?? "Unknown error"
-                        await MainActor.run { self.showFailure("The items couldn’t be compressed.", msg) }
-                    }
-                } else {
-                    // Multiple items: use /usr/bin/zip from the current directory
-                    let process = Process()
-                    process.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
-                    process.currentDirectoryURL = directory
-                    var arguments = ["-r", "-y", archiveURL.path]
-                    for url in sortedURLs {
-                        arguments.append(url.lastPathComponent)
-                    }
-                    process.arguments = arguments
-                    let errorPipe = Pipe()
-                    process.standardError = errorPipe
-                    process.standardOutput = Pipe() // suppress output
-                    try process.run()
-                    process.waitUntilExit()
-
-                    if process.terminationStatus != 0 {
-                        let errorData = errorPipe.fileHandleForReading.readDataToEndOfFile()
-                        let msg = String(data: errorData, encoding: .utf8) ?? "Unknown error"
-                        await MainActor.run { self.showFailure("The items couldn’t be compressed.", msg) }
-                    }
-                }
-            } catch {
-                await MainActor.run {
-                    self.showFailure("The items couldn’t be compressed.", error.localizedDescription)
-                }
+        Task {
+            let result: ProcessResult
+            if sortedURLs.count == 1 {
+                // Single item: use ditto directly
+                result = await ProcessRunner.run(
+                    "/usr/bin/ditto",
+                    arguments: ["-c", "-k", "--sequesterRsrc", "--keepParent", sortedURLs[0].path, archiveURL.path]
+                )
+            } else {
+                // Multiple items: use /usr/bin/zip from the current directory
+                result = await ProcessRunner.run(
+                    "/usr/bin/zip",
+                    arguments: ["-r", "-y", archiveURL.path] + sortedURLs.map(\.lastPathComponent),
+                    currentDirectory: directory
+                )
+            }
+            if result.exitCode != 0 {
+                // zip explains some failures on stdout.
+                let message = result.stderr.isEmpty ? result.stdout : result.stderr
+                showFailure("The items couldn’t be compressed.", message.isEmpty ? "Unknown error" : message)
             }
 
-            await self.reload()
+            await reload()
         }
     }
 

@@ -15,7 +15,7 @@ xcodebuild build -project BetterFinder.xcodeproj -scheme BetterFinder -configura
 xcodebuild build -project BetterFinder.xcodeproj -scheme BetterFinder -configuration Release -quiet
 ```
 
-`Tests/run.sh` checks the copy/move logic (`TransferPlanner`, `FileOperationService`). Nothing else has tests. No linter is configured.
+`Tests/run.sh` checks the copy/move logic (`TransferPlanner`, `FileOperationService`) and git (`GitService`, `ProcessRunner`). Nothing else has tests. No linter is configured.
 
 ## Architecture
 
@@ -36,7 +36,7 @@ HSplitView
 
 - **Models/** — Data types: `FileItem`, `NavigationState`, `SidebarItem`, `WidgetType`, `SortCriteria`, `NetworkItem`, `TerminalTheme`
 - **ViewModels/** — `FileListViewModel` (core: file browsing, selection, file ops, directory monitoring, search) and `SidebarViewModel` (favorites, volumes)
-- **Services/** — System integrations: `FileSystemService`, `NetworkService` (Bonjour/SMB), `GitService`, `SystemMonitorService`, `ClipboardService`, `TerminalSession`, `VolumeService`
+- **Services/** — System integrations: `FileSystemService`, `NetworkService` (Bonjour/SMB), `GitService`, `SystemMonitorService`, `ClipboardService`, `TerminalSession`, `VolumeService`, `ProcessRunner` (runs CLI tools; use it instead of `Process`)
 - **Views/** — SwiftUI views organized by feature (file list, sidebar, toolbar, widgets, network sheets)
 - **Extensions/** — Helpers on `URL`, `Date`, `Int64`
 
