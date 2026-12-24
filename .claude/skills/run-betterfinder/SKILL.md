@@ -68,7 +68,7 @@ A window appears on the real screen and takes focus for the length of the run.
 | `windows` | Log the app's windows, with titles, and the run loop mode. |
 | `activate` | Take focus back from another app. Wait about 0.25 seconds after it. |
 | `scroll <x> <y> <points>` | Scroll the scroll view under a point down by that many points. Negative scrolls up. |
-| `mainmenu <title>` | Choose a menu bar item. Cmd+Delete doesn't get through as a `key` step. |
+| `mainmenu <title>` | Choose a menu bar item. Use `key q cmd` to quit: choosing Quit here blocks the prompt about unsaved edits. |
 | `usewindow <title>` | Make later steps act on the window with this title. `usewindow popover` picks the open popover, `usewindow sheet` picks the open sheet (such as New File), and `usewindow main` goes back. Browser windows all have an empty title, so `usewindow #2` picks the second one opened. |
 | `default <key>` | Log a stored setting. Blank means it was never set. |
 | `quit` | Exit now. The script also exits at its end. |

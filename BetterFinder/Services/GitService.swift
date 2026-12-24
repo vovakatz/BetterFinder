@@ -202,6 +202,8 @@ class GitService {
         return (true, Int(ahead) ?? 0, Int(behind) ?? 0)
     }
 
+    private static let conflictCodes: Set = ["DD", "AU", "UD", "UA", "DU", "AA", "UU"]
+
     private func loadStatus(at root: URL) async -> [GitStatusEntry] {
         // Without the lock, a refresh can't make a stage or commit fail.
         let result = await runGit(["--no-optional-locks", "status", "--porcelain=v1", "-z"], at: root)
@@ -219,6 +221,13 @@ class GitService {
             // A rename or copy is followed by the old name.
             let hasOriginal = [indexStatus, workTreeStatus].contains { $0 == "R" || $0 == "C" }
             let originalPath = hasOriginal ? fields.next().map(String.init) : nil
+
+            // In a merge conflict the letters stand for the two sides, not for
+            // staged and unstaged.
+            if Self.conflictCodes.contains(String(field.prefix(2))) {
+                entries.append(GitStatusEntry(path: path, status: .conflicted, isStaged: false))
+                continue
+            }
 
             // Staged entry
             if indexStatus != " " && indexStatus != "?" {

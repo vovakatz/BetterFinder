@@ -66,14 +66,30 @@ func runGitTests() async {
         let git = GitService()
         await git.refresh(for: repo)
         func list(_ entries: [GitStatusEntry]) -> [String] { entries.map { "\($0.status.rawValue) \($0.path)" }.sorted() }
-        // The conflicted file is also listed as staged, which it isn't.
-        let staged = list(git.stagedEntries.filter { $0.path != "clash" })
+        let staged = list(git.stagedEntries)
         check(staged == ["A new", "D cut", "M both"], "kinds: staged \(staged)")
         check(list(git.unstagedEntries) == ["? dir/", "D gone", "M both", "U clash"], "kinds: unstaged \(list(git.unstagedEntries))")
 
         _ = await sh("git merge --abort; git checkout -q -f --detach", in: repo)
         await git.refresh(for: repo)
         check(git.currentBranch == "HEAD" && !git.hasRemote, "detached: no branch or remote")
+    }
+
+    await test("git status conflicts") { box in
+        let repo = try await makeRepo(box, "conflicts")
+        _ = await sh("""
+            touch ours theirs && git add . && git commit -q -m files && git checkout -q -b other \
+            && echo b > both && echo t > ours && git rm -q theirs && git add . && git commit -q -m theirs \
+            && git checkout -q main && echo m > both && git rm -q ours && echo m > theirs && git add . && git commit -q -m ours
+            git merge -q other
+            """, in: repo)
+        let git = GitService()
+        await git.refresh(for: repo)
+        // Added on both sides, and deleted on one but changed on the other.
+        check(git.statusEntries.map(\.path).sorted() == ["both", "ours", "theirs"], "conflicts: each listed once")
+        check(git.statusEntries.allSatisfy { $0.status == .conflicted && !$0.isStaged }, "conflicts: marked, not staged")
+        await stage("both", git)
+        check(git.stagedEntries.map(\.path) == ["both"], "conflicts: staging resolves one")
     }
 
     await test("git status unusual names") { box in
