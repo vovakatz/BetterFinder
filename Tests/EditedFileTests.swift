@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 private func edit(_ url: URL) throws -> EditedFile {
     let date = EditedFile.modificationDate(of: url)
@@ -38,5 +38,39 @@ func runEditedFileTests() async {
         defer { try? box.chmod("locked", 0o755) }
         check((try? file.save()) == nil, "failed save: reported")
         check(file.hasChanges && file.text == "two" && box.read("locked/a.txt") == "one", "failed save: edits kept")
+    }
+}
+
+func runQuitTests() async {
+    var asked: [String] = []
+    var answers: [NSApplication.ModalResponse] = []
+    ConflictPrompt.answer = { alert in
+        asked.append(alert.messageText)
+        return answers.isEmpty ? .alertThirdButtonReturn : answers.removeFirst()
+    }
+    defer { ConflictPrompt.answer = nil }
+
+    await test("quitting with unsaved edits") { box in
+        @MainActor func open(_ name: String) throws -> EditedFile {
+            let url = try box.file(name, "old")
+            let file = EditedFile(url: url, text: "old", date: EditedFile.modificationDate(of: url))
+            EditPrompt.track(file, in: nil)
+            return file
+        }
+        let a = try open("a"), b = try open("b"), c = try open("c")
+        check(!EditPrompt.hasUnsavedEdits, "quit: nothing to ask about")
+        let quits = await EditPrompt.saveBeforeQuitting()
+        check(quits && asked.isEmpty, "quit: doesn't ask without edits")
+
+        a.text = "new a"; b.text = "new b"
+        answers = [.alertSecondButtonReturn, .alertThirdButtonReturn]
+        let cancelled = await EditPrompt.saveBeforeQuitting()
+        check(!cancelled && asked.count == 2, "quit: cancelled at the second file")
+        check(a.hasChanges && b.hasChanges && box.read("a") == "old" && box.read("b") == "old", "quit: cancelling keeps all edits")
+
+        answers = [.alertFirstButtonReturn, .alertSecondButtonReturn]
+        let done = await EditPrompt.saveBeforeQuitting()
+        check(done && box.read("a") == "new a" && box.read("b") == "old", "quit: saves only what was chosen")
+        check(!EditPrompt.isAsking && c.text == "old", "quit: finished asking")
     }
 }

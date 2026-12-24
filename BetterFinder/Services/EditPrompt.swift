@@ -3,9 +3,43 @@ import AppKit
 /// The questions asked before edits in the Preview panel are lost.
 @MainActor
 enum EditPrompt {
+    private struct OpenFile {
+        weak var file: EditedFile?
+        weak var window: NSWindow?
+    }
+
+    /// Every file in an editor, in all windows.
+    private static var openFiles: [OpenFile] = []
+    private static var promptsShown = 0
+
+    /// Has `file` asked about when the user quits.
+    static func track(_ file: EditedFile, in window: NSWindow?) {
+        openFiles.removeAll { $0.file == nil }
+        openFiles.append(OpenFile(file: file, window: window))
+    }
+
+    static var hasUnsavedEdits: Bool { openFiles.contains { $0.file?.hasChanges == true } }
+
+    /// True while the user is being asked about a file they've left.
+    static var isAsking: Bool { promptsShown > 0 }
+
+    /// Asks about every file with unsaved edits. Returns false if the user
+    /// decides not to quit. Nothing is given up until they have answered for all.
+    static func saveBeforeQuitting() async -> Bool {
+        for open in openFiles {
+            guard let file = open.file, file.hasChanges else { continue }
+            open.window?.makeKeyAndOrderFront(nil)
+            guard await saveBeforeLeaving(file, in: open.window, canCancel: true) else { return false }
+        }
+        return true
+    }
+
     /// Asks whether to save a file the user has moved on from, and keeps asking
-    /// until the edits are saved or given up.
-    static func saveBeforeLeaving(_ file: EditedFile, in window: NSWindow?) async {
+    /// until the edits are saved or given up. Returns false if they cancel.
+    @discardableResult
+    static func saveBeforeLeaving(_ file: EditedFile, in window: NSWindow?, canCancel: Bool = false) async -> Bool {
+        promptsShown += 1
+        defer { promptsShown -= 1 }
         var failure: String?
         while file.hasChanges {
             let alert = NSAlert()
@@ -22,19 +56,25 @@ enum EditPrompt {
                 alert.addButton(withTitle: "Save")
             }
             alert.addButton(withTitle: "Don’t Save").hasDestructiveAction = true
+            if canCancel { alert.addButton(withTitle: "Cancel") }
 
-            guard await ConflictPrompt.show(alert, in: window) == .alertFirstButtonReturn else { return }
+            switch await ConflictPrompt.show(alert, in: window) {
+            case .alertFirstButtonReturn: break
+            case .alertSecondButtonReturn: return true
+            default: return !canCancel
+            }
             do {
                 if failure == nil {
                     try file.save()
                 } else if let copy = await askForLocation(of: file, in: window) {
                     try file.text.write(to: copy, atomically: true, encoding: .utf8)
-                    return
+                    return true
                 }
             } catch {
                 failure = error.localizedDescription
             }
         }
+        return true
     }
 
     /// Returns true to keep the user's version, false to load the one on disk.

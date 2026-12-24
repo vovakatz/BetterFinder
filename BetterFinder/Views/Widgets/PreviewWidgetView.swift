@@ -218,6 +218,7 @@ struct PreviewWidgetView: View {
             }
             content = result.content
             editedFile = result.text.map { EditedFile(url: url, text: $0, date: result.date) }
+            if let editedFile { EditPrompt.track(editedFile, in: window.value) }
             textLanguage = result.textLanguage
             currentImageURL = result.isImage ? url : nil
             loadedMaxDimension = result.isImage ? result.loadedDimension : 0

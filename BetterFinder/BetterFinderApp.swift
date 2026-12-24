@@ -3,6 +3,7 @@ import AppKit
 
 @main
 struct BetterFinderApp: App {
+    @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
     @FocusedValue(\.activeFileListVM) var activeVM
 
     var body: some Scene {
@@ -40,6 +41,19 @@ struct BetterFinderApp: App {
         Settings {
             SettingsView()
         }
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // Already asking about a file, so let the user answer that first.
+        if EditPrompt.isAsking {
+            NSSound.beep()
+            return .terminateCancel
+        }
+        guard EditPrompt.hasUnsavedEdits else { return .terminateNow }
+        Task { sender.reply(toApplicationShouldTerminate: await EditPrompt.saveBeforeQuitting()) }
+        return .terminateLater
     }
 }
 
