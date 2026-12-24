@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import NetFS
 import AppKit
 
 /// Not final, so tests can stand in for a server.
@@ -72,17 +73,19 @@ class NetworkService {
     func enumerateShares(on hostname: String, credentials: NetworkCredentials? = nil) async -> ShareEnumerationResult {
         let cleanHost = hostname.replacingOccurrences(of: ".local", with: "")
 
-        // Build the smbutil URL with optional credentials
-        let smbURL: String
-        if let creds = credentials, !creds.username.isEmpty {
-            let escapedUser = creds.username.addingPercentEncoding(withAllowedCharacters: .urlUserAllowed) ?? creds.username
-            let escapedPass = creds.password.addingPercentEncoding(withAllowedCharacters: .urlPasswordAllowed) ?? creds.password
-            smbURL = "//\(escapedUser):\(escapedPass)@\(cleanHost)"
+        let result: ProcessResult
+        if let credentials, !credentials.username.isEmpty {
+            let user = credentials.username.addingPercentEncoding(withAllowedCharacters: .urlUserAllowed) ?? credentials.username
+            if credentials.password.isEmpty {
+                result = await ProcessRunner.run("/usr/bin/smbutil", arguments: ["view", "//\(user):@\(cleanHost)"])
+            } else {
+                result = await PasswordPrompt.run(
+                    "/usr/bin/smbutil", arguments: ["view", "//\(user)@\(cleanHost)"], password: credentials.password
+                )
+            }
         } else {
-            smbURL = "//\(cleanHost)"
+            result = await ProcessRunner.run("/usr/bin/smbutil", arguments: ["view", "//\(cleanHost)"])
         }
-
-        let result = await ProcessRunner.run("/usr/bin/smbutil", arguments: ["view", smbURL])
 
         // Check for auth errors
         if result.exitCode != 0 {
@@ -118,45 +121,42 @@ class NetworkService {
 
     // MARK: - Mounting
 
+    /// Without credentials, macOS uses any it has saved and may ask for them itself.
     func mountShare(url: URL, credentials: NetworkCredentials? = nil) async -> URL? {
-        // Build authenticated smb:// URL
-        var mountURLString = url.absoluteString
-        if let creds = credentials, !creds.username.isEmpty {
-            let escapedUser = creds.username.addingPercentEncoding(withAllowedCharacters: .urlUserAllowed) ?? creds.username
-            let escapedPass = creds.password.addingPercentEncoding(withAllowedCharacters: .urlPasswordAllowed) ?? creds.password
-            // Insert user:pass@ after the scheme://
-            if let schemeRange = mountURLString.range(of: "://") {
-                let insertionPoint = schemeRange.upperBound
-                mountURLString.insert(contentsOf: "\(escapedUser):\(escapedPass)@", at: insertionPoint)
+        let hasCredentials = credentials?.username.isEmpty == false
+        let user = hasCredentials ? credentials?.username : nil
+        let password = hasCredentials ? credentials?.password : nil
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(returning: Self.mount(url, user: user, password: password))
             }
         }
+    }
 
-        // Use AppleScript "mount volume" which mounts silently with embedded credentials
-        let script = "mount volume \"\(mountURLString)\""
-        let result = await ProcessRunner.run("/usr/bin/osascript", arguments: ["-e", script])
+    private nonisolated static func mount(_ url: URL, user: String?, password: String?) -> URL? {
+        let options = NSMutableDictionary()
+        // If these credentials are refused, the app asks again.
+        if user != nil { options[kNAUIOptionKey] = kNAUIOptionNoUI }
+        var mountPoints: Unmanaged<CFArray>?
+        let status = NetFSMountURLSync(
+            url as CFURL, nil, user as CFString?, password as CFString?, options, nil, &mountPoints
+        )
+        let paths = mountPoints?.takeRetainedValue() as? [String]
+        if status == EEXIST { return existingMount(of: url) }
+        guard status == 0, let path = paths?.first else { return nil }
+        return URL(filePath: path, directoryHint: .isDirectory)
+    }
 
-        if result.exitCode == 0 {
-            // osascript returns the mount path like "file Macintosh HD:Volumes:sharename:"
-            // Find the actual mount point in /Volumes
-            let shareName = url.lastPathComponent
-            let volumePath = URL(filePath: "/Volumes/\(shareName)")
-            if FileManager.default.fileExists(atPath: volumePath.path) {
-                return volumePath
-            }
-            // Also check stdout for the path (format varies)
-            let output = result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !output.isEmpty {
-                // Try to find any newly mounted volume matching the share name
-                let fm = FileManager.default
-                if let volumes = fm.mountedVolumeURLs(includingResourceValuesForKeys: nil, options: [.skipHiddenVolumes]) {
-                    for vol in volumes where vol.lastPathComponent.lowercased() == shareName.lowercased() {
-                        return vol
-                    }
-                }
-            }
+    private nonisolated static func existingMount(of url: URL) -> URL? {
+        let volumes = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: [.volumeURLForRemountingKey]) ?? []
+        let sameShare = volumes.compactMap { volume -> (volume: URL, host: String?)? in
+            guard let source = try? volume.resourceValues(forKeys: [.volumeURLForRemountingKey]).volumeURLForRemounting,
+                  source.path.caseInsensitiveCompare(url.path) == .orderedSame else { return nil }
+            return (volume, source.host())
         }
-
-        return nil
+        // The same server can be mounted under another name, such as its address.
+        return sameShare.first { $0.host?.lowercased() == url.host()?.lowercased() }?.volume
+            ?? (sameShare.count == 1 ? sameShare[0].volume : nil)
     }
 
     // MARK: - FileItem Conversion
