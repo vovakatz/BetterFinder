@@ -168,6 +168,15 @@ final class FileListViewModel {
         }
         addItems(filtered, depth: 0)
         displayItems = result
+        deselectHiddenItems()
+    }
+
+    /// Actions apply to the whole selection, so it can't include anything the
+    /// user no longer sees.
+    private func deselectHiddenItems() {
+        guard !_selectedItems.isEmpty else { return }
+        let visible = _selectedItems.intersection(displayItems.lazy.map(\.id))
+        if visible.count != _selectedItems.count { selectedItems = visible }
     }
 
     private func matchesSearch(_ name: String) -> Bool {

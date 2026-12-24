@@ -144,6 +144,38 @@ func runNavigationTests() async {
         }
     }
 
+    await test("selection of items that disappear") { box in
+        for name in ["folder/child", "keep", "gone", ".hidden"] { try box.file("a/\(name)") }
+        let pane = FileListViewModel(startURL: box.url("a"))
+        pane.showHiddenFiles = true
+        await pane.reload()
+        @MainActor func item(_ name: String) -> FileItem? { pane.displayItems.first { $0.fileItem.name == name }?.fileItem }
+        @MainActor func select(_ names: String...) { pane.selectedItems = Set(names.compactMap { item($0)?.id }) }
+        @MainActor func selected() -> [String] { pane.selectedItems.map(\.lastPathComponent).sorted() }
+
+        pane.toggleExpanded(item("folder")!)
+        for _ in 0..<200 where item("child") == nil { try await Task.sleep(for: .milliseconds(5)) }
+        select("child", "keep")
+        pane.toggleExpanded(item("folder")!)
+        check(selected() == ["keep"] && pane.selectionCount == 1, "disappear: folder collapsed \(selected())")
+
+        select("gone", "keep")
+        pane.searchFilter = "kee"
+        check(selected() == ["keep"], "disappear: searched")
+        pane.searchFilter = ""
+        check(selected() == ["keep"], "disappear: search cleared")
+
+        select(".hidden", "keep")
+        pane.showHiddenFiles = false
+        await pane.reload()
+        check(selected() == ["keep"], "disappear: hidden files off")
+
+        select("gone", "keep")
+        try FileManager.default.removeItem(at: box.url("a/gone"))
+        for _ in 0..<200 where item("gone") != nil { try await Task.sleep(for: .milliseconds(10)) }
+        check(selected() == ["keep"] && pane.selectionCount == 1, "disappear: deleted by another program")
+    }
+
     await test("history") { box in
         let a = box.url("a"), b = box.url("b"), c = box.url("c")
         var state = NavigationState(url: a)
