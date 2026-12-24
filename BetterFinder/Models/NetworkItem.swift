@@ -33,6 +33,24 @@ struct NetworkCredentials {
     var saveToKeychain = false
 }
 
+/// What a pane needs a user name and password for.
+enum SignInRequest: Identifiable, Hashable {
+    /// Showing a server's shares as the pane's contents.
+    case openServer(host: String)
+    /// Showing a server's shares under its row in the Network list.
+    case expandServer(URL)
+    case mountShare(URL)
+
+    var id: Self { self }
+
+    var host: String {
+        switch self {
+        case .openServer(let host): host
+        case .expandServer(let url), .mountShare(let url): url.host() ?? ""
+        }
+    }
+}
+
 enum ShareEnumerationResult {
     case success([NetworkShare])
     case authRequired

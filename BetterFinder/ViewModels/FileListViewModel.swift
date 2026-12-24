@@ -15,7 +15,7 @@ struct DisplayItem: Identifiable {
 @Observable
 final class FileListViewModel {
     private let fileSystemService = FileSystemService()
-    let networkService = NetworkService()
+    private let networkService: NetworkService
     private let tagQueryService = TagQueryService()
     private let xattrObserver = TagFSEventsObserver()
 
@@ -106,9 +106,8 @@ final class FileListViewModel {
     var pendingCopyDestinationName: String { (pendingCopyDestination ?? currentURL).lastPathComponent }
 
     // Network auth state
-    var showAuthSheet = false
-    var pendingMountURL: URL?
-    var pendingAuthHostname: String?  // non-nil when auth is for share enumeration
+    /// The sign-in prompt being shown, if any.
+    var signInRequest: SignInRequest?
     var showConnectToServer = false
     private var storedCredentials: [String: NetworkCredentials] = [:]  // hostname -> creds
     private var directoryMonitors: [URL: DispatchSourceFileSystemObject] = [:]
@@ -218,7 +217,8 @@ final class FileListViewModel {
         return currentURL.displayName
     }
 
-    init(startURL: URL? = nil) {
+    init(startURL: URL? = nil, networkService: NetworkService = NetworkService()) {
+        self.networkService = networkService
         let resolvedStart = startURL ?? AppSettings.shared.initialURL()
         self.navigationState = NavigationState(url: resolvedStart)
         self.mode = .directory(resolvedStart)
@@ -316,26 +316,24 @@ final class FileListViewModel {
         updateExpandedMonitors()
     }
 
-    private func loadChildren(for url: URL) async {
+    private func loadChildren(for url: URL, credentials: NetworkCredentials? = nil) async {
         let id = loadID
         let scheme = url.scheme
         if scheme == "network" {
             // Expanding a network host — enumerate its shares
             let host = url.host() ?? ""
             guard !host.isEmpty else { return }
-            let creds = storedCredentials[host] ?? KeychainService.load(for: host)
+            let creds = credentials ?? storedCredentials[host] ?? KeychainService.load(for: host)
             let result = await networkService.enumerateShares(on: host, credentials: creds)
             guard id == loadID else { return }
             switch result {
-            case .success:
+            case .success(let shares):
                 if let creds { storedCredentials[host] = creds }
-                childItems[url] = networkService.sharesAsFileItems(for: host)
+                childItems[url] = networkService.sharesAsFileItems(shares)
                 rebuildDisplayItems()
             case .authRequired:
                 // Need auth to list shares — prompt, then retry
-                pendingAuthHostname = host
-                pendingMountURL = nil
-                showAuthSheet = true
+                askToSignIn(.expandServer(url))
                 expandedFolders.remove(url)
                 rebuildDisplayItems()
             case .error:
@@ -519,7 +517,7 @@ final class FileListViewModel {
                 if let creds = credentials {
                     storedCredentials[host] = creds
                 }
-                items = networkService.sharesAsFileItems(for: host)
+                items = networkService.sharesAsFileItems(shares)
                 if shares.isEmpty {
                     errorMessage = "No shares found on \(host)"
                 }
@@ -531,9 +529,7 @@ final class FileListViewModel {
                     return
                 }
                 items = []
-                pendingAuthHostname = host
-                pendingMountURL = nil
-                showAuthSheet = true
+                askToSignIn(.openServer(host: host))
             case .error(let message):
                 items = []
                 errorMessage = message
@@ -725,27 +721,34 @@ final class FileListViewModel {
             }
             if isStillWanted { navigate(to: mountPoint) }
         } else if isStillWanted {
-            pendingMountURL = url
-            showAuthSheet = true
+            askToSignIn(.mountShare(url))
         }
     }
 
-    func authenticateAndMount(credentials: NetworkCredentials) {
-        // Save to keychain if requested
-        if credentials.saveToKeychain {
-            let hostname = pendingAuthHostname ?? pendingMountURL?.host() ?? ""
-            if !hostname.isEmpty {
-                KeychainService.save(username: credentials.username, password: credentials.password, for: hostname)
-            }
+    /// Leaves an open prompt alone, so a password being typed for one server
+    /// can't end up at another.
+    private func askToSignIn(_ request: SignInRequest) {
+        guard signInRequest == nil else { return }
+        signInRequest = request
+    }
+
+    /// Retries what `request` was for, using the credentials entered.
+    func signIn(for request: SignInRequest, credentials: NetworkCredentials) {
+        signInRequest = nil
+        if credentials.saveToKeychain, !request.host.isEmpty {
+            KeychainService.save(username: credentials.username, password: credentials.password, for: request.host)
         }
 
-        if pendingAuthHostname != nil {
-            // Auth was for share enumeration
-            pendingAuthHostname = nil
+        switch request {
+        case .openServer(let host):
+            // The credentials are for this server, not wherever the pane is now.
+            guard currentURL.scheme == "network", currentURL.host() == host else { return }
             Task { await reload(credentials: credentials) }
-        } else if let url = pendingMountURL {
-            // Auth was for mounting a share
-            pendingMountURL = nil
+        case .expandServer(let url):
+            expandedFolders.insert(url)
+            rebuildDisplayItems()
+            Task { await loadChildren(for: url, credentials: credentials) }
+        case .mountShare(let url):
             Task { await attemptMount(url, credentials: credentials) }
         }
     }

@@ -2,10 +2,10 @@ import Foundation
 import Network
 import AppKit
 
+/// Not final, so tests can stand in for a server.
 @Observable
-final class NetworkService {
+class NetworkService {
     private(set) var discoveredHosts: [NetworkHost] = []
-    private(set) var shares: [String: [NetworkShare]] = [:]
 
     private var smbBrowser: NWBrowser?
     private var afpBrowser: NWBrowser?
@@ -93,9 +93,7 @@ final class NetworkService {
             return .error(result.stderr.isEmpty ? "Failed to connect to \(cleanHost)" : result.stderr)
         }
 
-        let parsed = parseShareOutput(result.stdout, hostname: hostname)
-        shares[hostname] = parsed
-        return .success(parsed)
+        return .success(parseShareOutput(result.stdout, hostname: hostname))
     }
 
     private func parseShareOutput(_ output: String, hostname: String) -> [NetworkShare] {
@@ -186,10 +184,9 @@ final class NetworkService {
         }
     }
 
-    func sharesAsFileItems(for hostname: String) -> [FileItem] {
-        guard let hostShares = shares[hostname] else { return [] }
+    func sharesAsFileItems(_ shares: [NetworkShare]) -> [FileItem] {
         let icon = sfSymbolImage("externaldrive.connected.to.line.below")
-        return hostShares.map { share in
+        return shares.map { share in
             FileItem(
                 id: share.mountURL,
                 name: share.name,
