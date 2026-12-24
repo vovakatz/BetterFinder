@@ -59,4 +59,19 @@ func runNameTests() async {
         let gone = await alertsAfter(pane) { pane.renameItem(at: box.url("gone"), to: "x") }
         check(gone.count == 1, "rename a missing file: reported")
     }
+
+    await test("names that lead to another folder") { box in
+        try box.file("in/a", "a"); try box.folder("in/sub")
+        let pane = FileListViewModel(startURL: box.url("in"))
+        await pane.reload()
+        for name in ["sub/new", "../new", "/new", "..", "."] {
+            let folder = await alertsAfter(pane) { pane.createFolder(name: name) }
+            let file = await alertsAfter(pane) { pane.createFile(name: name) }
+            let rename = await alertsAfter(pane) { pane.renameItem(at: box.url("in/a"), to: name) }
+            check(folder.count == 1 && file.count == 1 && rename.count == 1, "name \(name): refused each time")
+        }
+        check(box.names("") == ["in"] && box.names("in") == ["a", "sub"] && box.names("in/sub").isEmpty, "bad names: nothing created or moved")
+        let dots = await alertsAfter(pane) { pane.renameItem(at: box.url("in/a"), to: "..a.txt") }
+        check(dots.isEmpty && box.names("in") == ["..a.txt", "sub"], "name starting with dots: allowed")
+    }
 }

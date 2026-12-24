@@ -126,9 +126,15 @@ struct FileOperationService: Sendable {
         case replacesSource(String)
         case leftoverOldItem(hiddenName: String)
         case oldItemNotRestored(hiddenName: String, reason: String)
+        case nameHasSlash
+        case reservedName(String)
 
         var errorDescription: String? {
             switch self {
+            case .nameHasSlash:
+                return "A name can’t contain a slash (/)."
+            case .reservedName(let name):
+                return "“\(name)” is reserved by the system."
             case .destinationInsideSource:
                 return "You can't copy or move a folder into itself."
             case .destinationExists(let name):
@@ -141,6 +147,12 @@ struct FileOperationService: Sendable {
                 return "\(reason) The item being replaced couldn't be put back. It is hidden in the same folder as “\(hiddenName)”."
             }
         }
+    }
+
+    /// Throws if a name typed by the user would lead to another folder.
+    nonisolated static func checkName(_ name: String) throws {
+        if name.contains("/") { throw FileOperationError.nameHasSlash }
+        if name == "." || name == ".." { throw FileOperationError.reservedName(name) }
     }
 
     /// Creates an empty file, or throws if anything already has that name.

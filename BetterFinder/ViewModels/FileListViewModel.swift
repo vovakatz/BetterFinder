@@ -756,6 +756,7 @@ final class FileListViewModel {
         let newURL = url.deletingLastPathComponent().appendingPathComponent(newName)
         guard newURL != url else { return }
         do {
+            try FileOperationService.checkName(newName)
             try FileManager.default.moveItem(at: url, to: newURL)
         } catch {
             showFailure("“\(url.lastPathComponent)” couldn’t be renamed.", error.localizedDescription)
@@ -769,6 +770,7 @@ final class FileListViewModel {
     func createFolder(name: String) {
         let folderURL = currentURL.appendingPathComponent(name)
         do {
+            try FileOperationService.checkName(name)
             try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: false)
         } catch {
             showFailure("The folder couldn’t be created.", error.localizedDescription)
@@ -780,6 +782,7 @@ final class FileListViewModel {
     func createFile(name: String) {
         let fileURL = currentURL.appendingPathComponent(name)
         do {
+            try FileOperationService.checkName(name)
             try FileOperationService().createEmptyFile(at: fileURL)
         } catch {
             showFailure("The file couldn’t be created.", error.localizedDescription)
