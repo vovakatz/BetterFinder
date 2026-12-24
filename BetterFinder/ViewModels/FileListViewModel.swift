@@ -19,7 +19,8 @@ final class FileListViewModel {
     private let tagQueryService = TagQueryService()
     private let xattrObserver = TagFSEventsObserver()
 
-    var mode: FileListMode = .directory(URL(fileURLWithPath: NSHomeDirectory()))
+    /// Changed only by `show`.
+    private(set) var mode: FileListMode = .directory(URL(fileURLWithPath: NSHomeDirectory()))
     private(set) var navigationState: NavigationState
     private(set) var items: [FileItem] = []
     private(set) var isLoading = false
@@ -123,6 +124,9 @@ final class FileListViewModel {
     private var directoryMonitors: [URL: DispatchSourceFileSystemObject] = [:]
     private var refreshDebounceTask: Task<Void, Never>?
     private var pollingTask: Task<Void, Never>?
+    /// Goes up when the location changes or reloads. A load that finishes under
+    /// a different number is out of date, and its results are dropped.
+    private var loadID = 0
 
     /// Resolves view settings for a folder path: stored deviation overrides app default.
     private func applyResolvedSettings(for path: String) {
@@ -131,6 +135,11 @@ final class FileListViewModel {
         viewMode = stored.viewMode ?? defaults.defaultViewMode
         sortCriteria = stored.sortCriteria ?? defaults.defaultSortCriteria
         showHiddenFiles = stored.showHiddenFiles ?? defaults.showHiddenFilesByDefault
+    }
+
+    private var isTagView: Bool {
+        if case .tagQuery = mode { return true }
+        return false
     }
 
     /// True when the current mode is a directory whose deviations should be persisted.
@@ -200,7 +209,8 @@ final class FileListViewModel {
     }
 
     var currentURL: URL { navigationState.currentURL }
-    var canGoBack: Bool { navigationState.canGoBack }
+    /// A tag view isn't in the history. Back returns to the folder under it.
+    var canGoBack: Bool { isTagView || navigationState.canGoBack }
     var canGoForward: Bool { navigationState.canGoForward }
     var canGoToParent: Bool { navigationState.canGoToParent }
 
@@ -246,38 +256,45 @@ final class FileListViewModel {
         xattrObserver.stop()
     }
 
-    func navigate(to url: URL) {
+    /// Switches the pane to a folder or tag. Every change of location goes
+    /// through here, so nothing from the previous one is left behind.
+    private func show(_ newMode: FileListMode) {
+        loadID += 1
         tagQueryService.stop()
-        mode = .directory(url)
-        xattrObserver.start(watching: url)
+        stopAllMonitors()
+        refreshDebounceTask?.cancel()
+
+        mode = newMode
+        selectedItems.removeAll()
         expandedFolders.removeAll()
         childItems.removeAll()
         items = []
+        errorMessage = nil
+        needsFullDiskAccess = false
         isLoading = true
         rebuildDisplayItems()
-        selectedItems.removeAll()
-        navigationState.navigate(to: url)
-        applyResolvedSettings(for: url.path)
-        Task { await reload() }
+
+        switch newMode {
+        case .directory(let url):
+            xattrObserver.start(watching: url)
+            applyResolvedSettings(for: url.path)
+            Task { await reload() }
+        case .tagQuery(let tag):
+            xattrObserver.stop()
+            startTagQuery(tag)
+        }
     }
 
-    @MainActor
+    func navigate(to url: URL) {
+        navigationState.navigate(to: url)
+        show(.directory(url))
+    }
+
     func openTagQuery(_ tag: FileTag) {
-        // Stop any prior query.
-        tagQueryService.stop()
-        xattrObserver.stop()
+        show(.tagQuery(tag))
+    }
 
-        // Stop the directory monitor and polling task for the previous
-        // directory — otherwise their refreshItems() callback will
-        // overwrite the tag-query results with the directory contents.
-        stopAllMonitors()
-
-        mode = .tagQuery(tag)
-        items = []
-        isLoading = true
-        errorMessage = nil
-        selectedItems = []
-
+    private func startTagQuery(_ tag: FileTag) {
         tagQueryService.onUpdate = { [weak self] newItems in
             guard let self else { return }
             self.items = newItems
@@ -293,10 +310,9 @@ final class FileListViewModel {
 
     /// Exits tag-query mode and reloads the directory the user was on
     /// when the tag query was opened.
-    @MainActor
     func closeTagQuery() {
-        guard case .tagQuery = mode else { return }
-        navigate(to: navigationState.currentURL)
+        guard isTagView else { return }
+        show(.directory(currentURL))
     }
 
     func toggleExpanded(_ item: FileItem) {
@@ -311,6 +327,7 @@ final class FileListViewModel {
     }
 
     private func loadChildren(for url: URL) async {
+        let id = loadID
         let scheme = url.scheme
         if scheme == "network" {
             // Expanding a network host — enumerate its shares
@@ -318,6 +335,7 @@ final class FileListViewModel {
             guard !host.isEmpty else { return }
             let creds = storedCredentials[host] ?? KeychainService.load(for: host)
             let result = await networkService.enumerateShares(on: host, credentials: creds)
+            guard id == loadID else { return }
             switch result {
             case .success:
                 if let creds { storedCredentials[host] = creds }
@@ -341,6 +359,7 @@ final class FileListViewModel {
             let children = try await fileSystemService.loadContents(
                 of: url, showHiddenFiles: showHiddenFiles, sortedBy: sortCriteria
             )
+            guard id == loadID else { return }
             childItems[url] = children
             rebuildDisplayItems()
         } catch {
@@ -375,18 +394,16 @@ final class FileListViewModel {
     }
 
     func goBack() {
-        if let _ = navigationState.goBack() {
-            selectedItems.removeAll()
-            applyResolvedSettings(for: currentURL.path)
-            Task { await reload() }
+        if isTagView {
+            closeTagQuery()
+        } else if let url = navigationState.goBack() {
+            show(.directory(url))
         }
     }
 
     func goForward() {
-        if let _ = navigationState.goForward() {
-            selectedItems.removeAll()
-            applyResolvedSettings(for: currentURL.path)
-            Task { await reload() }
+        if let url = navigationState.goForward() {
+            show(.directory(url))
         }
     }
 
@@ -474,7 +491,17 @@ final class FileListViewModel {
         Task { await reload() }
     }
 
-    func reload() async {
+    func reload(credentials: NetworkCredentials? = nil) async {
+        if isTagView {
+            // The query keeps itself current, but it can take a while to notice
+            // that a file is gone.
+            items.removeAll { !$0.url.itemExists }
+            rebuildDisplayItems()
+            return
+        }
+
+        loadID += 1
+        let id = loadID
         refreshDebounceTask?.cancel()
         expandedFolders.removeAll()
         childItems.removeAll()
@@ -483,25 +510,28 @@ final class FileListViewModel {
         needsFullDiskAccess = false
 
         if currentURL.scheme == "network" {
-            await reloadNetwork()
+            await reloadNetwork(credentials: credentials, id: id)
         } else {
-            await reloadFileSystem()
+            await reloadFileSystem(id: id)
         }
+        guard id == loadID else { return }
 
         isLoading = false
         rebuildDisplayItems()
         startMonitoring()
     }
 
-    private func reloadNetwork(credentials: NetworkCredentials? = nil) async {
+    private func reloadNetwork(credentials: NetworkCredentials?, id: Int) async {
         let host = currentURL.host() ?? ""
         if host.isEmpty {
             networkService.startDiscovery()
             // Brief delay to let Bonjour discover hosts
             try? await Task.sleep(for: .milliseconds(1500))
+            guard id == loadID else { return }
             items = networkService.hostsAsFileItems()
         } else {
             let result = await networkService.enumerateShares(on: host, credentials: credentials)
+            guard id == loadID else { return }
             switch result {
             case .success(let shares):
                 // Store credentials for later use when mounting shares on this host
@@ -516,7 +546,7 @@ final class FileListViewModel {
                 // Try keychain credentials before prompting the user
                 if credentials == nil, let saved = KeychainService.load(for: host) {
                     storedCredentials[host] = saved
-                    await reloadNetwork(credentials: saved)
+                    await reloadNetwork(credentials: saved, id: id)
                     return
                 }
                 items = []
@@ -530,15 +560,17 @@ final class FileListViewModel {
         }
     }
 
-    private func reloadFileSystem() async {
+    private func reloadFileSystem(id: Int) async {
         do {
             let loaded = try await fileSystemService.loadContents(
                 of: currentURL,
                 showHiddenFiles: showHiddenFiles,
                 sortedBy: sortCriteria
             )
+            guard id == loadID else { return }
             items = loaded
         } catch {
+            guard id == loadID else { return }
             if isTrash, (error as NSError).domain == NSCocoaErrorDomain,
                (error as NSError).code == NSFileReadNoPermissionError {
                 needsFullDiskAccess = true
@@ -553,7 +585,7 @@ final class FileListViewModel {
     // MARK: - Directory Monitoring
 
     private func startMonitoring() {
-        if case .tagQuery = mode { return }
+        if isTagView { return }
         stopAllMonitors()
         guard currentURL.isFileURL else { return }
         addMonitor(for: currentURL)
@@ -621,7 +653,7 @@ final class FileListViewModel {
     }
 
     private func refreshIfChanged() async {
-        if case .tagQuery = mode { return }
+        if isTagView { return }
         guard currentURL.isFileURL else { return }
         // Build lookup of cached modification dates from items and all expanded childItems
         var cachedModDates: [URL: Date] = [:]
@@ -665,7 +697,8 @@ final class FileListViewModel {
     }
 
     private func refreshItems() async {
-        if case .tagQuery = mode { return }
+        if isTagView { return }
+        let id = loadID
         guard currentURL.isFileURL else { return }
         do {
             let loaded = try await fileSystemService.loadContents(
@@ -673,6 +706,7 @@ final class FileListViewModel {
                 showHiddenFiles: showHiddenFiles,
                 sortedBy: sortCriteria
             )
+            guard id == loadID else { return }
             items = loaded
         } catch {
             // Silently ignore refresh errors
@@ -682,20 +716,25 @@ final class FileListViewModel {
                 let children = try await fileSystemService.loadContents(
                     of: url, showHiddenFiles: showHiddenFiles, sortedBy: sortCriteria
                 )
+                guard id == loadID else { return }
                 childItems[url] = children
             } catch {
                 // Silently ignore
             }
         }
+        guard id == loadID else { return }
         rebuildDisplayItems()
     }
 
     // MARK: - Network Mounting
 
     func attemptMount(_ url: URL, credentials: NetworkCredentials? = nil) async {
+        let startedIn = mode
         isLoading = true
         let mountPoint = await networkService.mountShare(url: url, credentials: credentials)
-        isLoading = false
+        // Mounting can take a while. If the user has moved on, leave them there.
+        let isStillWanted = mode == startedIn
+        if isStillWanted { isLoading = false }
         if let mountPoint {
             // Track which network host/share this mount came from
             let hostname = url.host() ?? ""
@@ -703,8 +742,8 @@ final class FileListViewModel {
             if !hostname.isEmpty {
                 navigationState.networkMounts[mountPoint] = (hostname: hostname, shareName: shareName)
             }
-            navigate(to: mountPoint)
-        } else {
+            if isStillWanted { navigate(to: mountPoint) }
+        } else if isStillWanted {
             pendingMountURL = url
             showAuthSheet = true
         }
@@ -722,12 +761,7 @@ final class FileListViewModel {
         if pendingAuthHostname != nil {
             // Auth was for share enumeration
             pendingAuthHostname = nil
-            Task {
-                isLoading = true
-                await reloadNetwork(credentials: credentials)
-                isLoading = false
-                rebuildDisplayItems()
-            }
+            Task { await reload(credentials: credentials) }
         } else if let url = pendingMountURL {
             // Auth was for mounting a share
             pendingMountURL = nil

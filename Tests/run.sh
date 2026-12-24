@@ -1,17 +1,18 @@
 #!/bin/bash
-# Compiles the copy/move and git logic with their checks and runs them. No Xcode target needed.
+# Compiles the logic that works without the UI with its checks and runs them. No Xcode target needed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 BUILD=$(mktemp -d)
-trap 'rm -rf "$BUILD"' EXIT
+# The app's settings classes make a preferences file named after the binary.
+NAME=betterfinder-tests
+trap 'rm -rf "$BUILD"; defaults delete $NAME >/dev/null 2>&1 || true; rm -f "$HOME/Library/Preferences/$NAME.plist"' EXIT
 
-xcrun swiftc -swift-version 5 -default-isolation MainActor -o "$BUILD/tests" \
-    BetterFinder/Extensions/URL+Extensions.swift \
-    BetterFinder/Services/FileIdentity.swift \
-    BetterFinder/Services/TransferPlanner.swift \
-    BetterFinder/Services/FileOperationService.swift \
-    BetterFinder/Services/ProcessRunner.swift \
-    BetterFinder/Services/GitService.swift \
+# The terminal files need the SwiftTerm package.
+SOURCES=$(ls BetterFinder/{Extensions,Models,Services}/*.swift | grep -v -e TerminalSession -e TerminalTheme)
+
+xcrun swiftc -j "$(sysctl -n hw.ncpu)" -swift-version 5 -default-isolation MainActor -o "$BUILD/$NAME" \
+    $SOURCES \
+    BetterFinder/ViewModels/FileListViewModel.swift \
     Tests/*.swift
-"$BUILD/tests"
+"$BUILD/$NAME"

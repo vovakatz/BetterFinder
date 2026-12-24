@@ -250,7 +250,7 @@ done
 
 ## Test
 
-`Tests/run.sh` covers only the copy/move logic. Verify everything else with the driver.
+`Tests/run.sh` covers copy/move, git and navigation, without the UI. Verify everything else with the driver.
 
 ## Gotchas
 
