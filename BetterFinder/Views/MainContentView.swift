@@ -57,6 +57,14 @@ struct MainContentView: View, Equatable {
         .background {
             MouseDownDetector { onActivate?() }
         }
+        .sheet(isPresented: $vm.showAuthSheet) {
+            let serverName = vm.pendingAuthHostname
+                ?? vm.pendingMountURL?.host()
+                ?? "Server"
+            AuthenticationSheet(serverName: serverName) { credentials in
+                viewModel.authenticateAndMount(credentials: credentials)
+            }
+        }
     }
 }
 
