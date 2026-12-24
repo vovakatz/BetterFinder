@@ -250,6 +250,7 @@ final class FileListViewModel {
         items = []
         isLoading = true
         rebuildDisplayItems()
+        selectedItems.removeAll()
         navigationState.navigate(to: url)
         applyResolvedSettings(for: url.path)
         Task { await reload() }
@@ -370,6 +371,7 @@ final class FileListViewModel {
 
     func goBack() {
         if let _ = navigationState.goBack() {
+            selectedItems.removeAll()
             applyResolvedSettings(for: currentURL.path)
             Task { await reload() }
         }
@@ -377,6 +379,7 @@ final class FileListViewModel {
 
     func goForward() {
         if let _ = navigationState.goForward() {
+            selectedItems.removeAll()
             applyResolvedSettings(for: currentURL.path)
             Task { await reload() }
         }
