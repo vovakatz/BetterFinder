@@ -308,13 +308,10 @@ struct ContentView: View {
             secondFileListVM.fileOperationQueue = fileOperationQueue
             await fileListVM.reload()
         }
-        .sheet(isPresented: $fileListVM.showConnectToServer) {
-            ConnectToServerSheet { urlString in
-                fileListVM.connectToServer(urlString: urlString)
-            }
-        }
         .onReceive(NotificationCenter.default.publisher(for: .connectToServer)) { _ in
-            fileListVM.showConnectToServer = true
+            // Every window gets this. Only the one in front should respond.
+            guard fileListVM.hostWindow?.isKeyWindow == true else { return }
+            activeVM.showConnectToServer = true
         }
         .onOpenURL { url in
             guard url.isFileURL else { return }

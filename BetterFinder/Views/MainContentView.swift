@@ -57,6 +57,11 @@ struct MainContentView: View, Equatable {
         .background {
             MouseDownDetector { onActivate?() }
         }
+        .sheet(isPresented: $vm.showConnectToServer) {
+            ConnectToServerSheet { urlString in
+                viewModel.connectToServer(urlString: urlString)
+            }
+        }
         .sheet(item: $vm.signInRequest) { request in
             AuthenticationSheet(serverName: request.host.isEmpty ? "Server" : request.host) { credentials in
                 viewModel.signIn(for: request, credentials: credentials)
