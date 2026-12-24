@@ -61,7 +61,11 @@ enum ConflictPrompt {
         Task { _ = await show(alert, in: window) }
     }
 
+    /// Set only by tests, which have nobody to answer an alert.
+    static var answer: ((NSAlert) -> NSApplication.ModalResponse)?
+
     static func show(_ alert: NSAlert, in window: NSWindow?) async -> NSApplication.ModalResponse {
+        if let answer { return answer(alert) }
         guard let window, window.isVisible else { return alert.runModal() }
         return await alert.beginSheetModal(for: window)
     }

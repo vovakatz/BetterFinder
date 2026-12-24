@@ -56,6 +56,26 @@ func runGitTests() async {
         check(git.stagedEntries.map(\.path) == ["alpha.txt"], "status: staged change listed as staged")
     }
 
+    await test("git status kinds of change") { box in
+        let repo = try await makeRepo(box, "kinds")
+        _ = await sh("""
+            touch both gone cut clash && git add . && git commit -q -m files && git checkout -q -b other \
+            && echo theirs > clash && git commit -qam theirs && git checkout -q main && echo ours > clash && git commit -qam ours
+            """, in: repo)
+        _ = await sh("git merge -q other; echo 1 > both && git add both && echo 2 > both; rm gone; git rm -q cut; echo n > new && git add new; mkdir dir && touch dir/x", in: repo)
+        let git = GitService()
+        await git.refresh(for: repo)
+        func list(_ entries: [GitStatusEntry]) -> [String] { entries.map { "\($0.status.rawValue) \($0.path)" }.sorted() }
+        // The conflicted file is also listed as staged, which it isn't.
+        let staged = list(git.stagedEntries.filter { $0.path != "clash" })
+        check(staged == ["A new", "D cut", "M both"], "kinds: staged \(staged)")
+        check(list(git.unstagedEntries) == ["? dir/", "D gone", "M both", "U clash"], "kinds: unstaged \(list(git.unstagedEntries))")
+
+        _ = await sh("git merge --abort; git checkout -q -f --detach", in: repo)
+        await git.refresh(for: repo)
+        check(git.currentBranch == "HEAD" && !git.hasRemote, "detached: no branch or remote")
+    }
+
     await test("git status unusual names") { box in
         let repo = try await makeRepo(box, "odd")
         let names = ["caf\u{e9} \"q\".txt", "a -> b.txt", " lead", "trail ", "new\nline", "glob*"].sorted()

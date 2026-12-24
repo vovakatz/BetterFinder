@@ -1,0 +1,62 @@
+import AppKit
+
+/// Creating and renaming in a pane, mostly with names that can't be used.
+func runNameTests() async {
+    var alerts: [String] = []
+    ConflictPrompt.answer = { alerts.append($0.messageText); return .alertFirstButtonReturn }
+    defer { ConflictPrompt.answer = nil }
+
+    /// Runs `action`, then waits until the pane settles.
+    func alertsAfter(_ pane: FileListViewModel, _ action: () -> Void) async -> [String] {
+        alerts = []
+        action()
+        for _ in 0..<20 { try? await Task.sleep(for: .milliseconds(5)) }
+        while pane.isLoading { try? await Task.sleep(for: .milliseconds(5)) }
+        return alerts
+    }
+
+    func open(_ box: Sandbox) async -> FileListViewModel {
+        let pane = FileListViewModel(startURL: box.root)
+        await pane.reload()
+        return pane
+    }
+    func names(_ pane: FileListViewModel) -> [String] { pane.displayItems.map(\.fileItem.name).sorted() }
+
+    await test("creating in a pane") { box in
+        try box.file("file", "keep"); try box.file("folder/inside", "keep")
+        let pane = await open(box)
+
+        for taken in ["file", "folder"] {
+            let folder = await alertsAfter(pane) { pane.createFolder(name: taken) }
+            check(folder == ["The folder couldn’t be created."], "new folder over \(taken): reported")
+            let file = await alertsAfter(pane) { pane.createFile(name: taken) }
+            check(file == ["The file couldn’t be created."], "new file over \(taken): reported")
+        }
+        check(box.read("file") == "keep" && box.read("folder/inside") == "keep", "name taken: contents untouched")
+        check(names(pane) == ["file", "folder"] && pane.errorMessage == nil, "name taken: list still shown")
+
+        let created = await alertsAfter(pane) { pane.createFolder(name: "new"); pane.createFile(name: "new.txt") }
+        check(created.isEmpty && names(pane) == ["file", "folder", "new", "new.txt"], "new name: created and listed")
+    }
+
+    await test("renaming in a pane") { box in
+        try box.file("a", "a"); try box.file("b", "b"); try box.file("folder/inside", "keep")
+        let pane = await open(box)
+
+        for taken in ["b", "folder"] {
+            let result = await alertsAfter(pane) { pane.renameItem(at: box.url("a"), to: taken) }
+            check(result == ["“a” couldn’t be renamed."], "rename to \(taken): reported")
+        }
+        check(box.read("a") == "a" && box.read("b") == "b" && box.names("folder") == ["inside"], "rename to taken: nothing changed")
+        check(names(pane) == ["a", "b", "folder"] && pane.errorMessage == nil, "rename to taken: list still shown")
+
+        let same = await alertsAfter(pane) { pane.renameItem(at: box.url("a"), to: "a") }
+        check(same.isEmpty && box.read("a") == "a", "rename to itself: nothing happens")
+        let letterCase = await alertsAfter(pane) { pane.renameItem(at: box.url("a"), to: "A") }
+        check(letterCase.isEmpty && names(pane) == ["A", "b", "folder"], "rename letter case: done \(letterCase) \(names(pane))")
+        let free = await alertsAfter(pane) { pane.renameItem(at: box.url("folder"), to: "moved") }
+        check(free.isEmpty && box.read("moved/inside") == "keep" && names(pane) == ["A", "b", "moved"], "rename folder: done")
+        let gone = await alertsAfter(pane) { pane.renameItem(at: box.url("gone"), to: "x") }
+        check(gone.count == 1, "rename a missing file: reported")
+    }
+}

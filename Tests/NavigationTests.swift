@@ -122,4 +122,60 @@ func runNavigationTests() async {
         await waitUntilLoaded(pane)
         check(names(pane) == ["in-b"] && pane.childItems.isEmpty, "expand: gone after leaving")
     }
+
+    await test("selection after changing location") { box in
+        try box.file("a/sub/child"); try box.file("a/file"); try box.file("b/in-b")
+        let pane = await open(box.url("a"))
+        @MainActor func selectAll() { pane.selectedItems = Set(pane.displayItems.map { $0.id }) }
+
+        selectAll()
+        check(pane.selectionCount == 2, "selection: counted")
+        await pane.reload()
+        check(pane.selectionCount == 2, "selection: kept when reloading")
+        let moves: [(String, () -> Void)] = [
+            ("navigate", { pane.navigate(to: box.url("b")) }), ("back", { pane.goBack() }), ("forward", { pane.goForward() }),
+            ("open tag", { pane.openTagQuery(tag) }), ("close tag", { pane.closeTagQuery() })
+        ]
+        for (name, move) in moves {
+            selectAll()
+            move()
+            check(pane.selectedItems.isEmpty && pane.selectionCount == 0, "selection: cleared by \(name)")
+            await waitUntilLoaded(pane)
+        }
+    }
+
+    await test("history") { box in
+        let a = box.url("a"), b = box.url("b"), c = box.url("c")
+        var state = NavigationState(url: a)
+        check(state.goBack() == nil && state.goForward() == nil && state.currentURL == a, "history: nowhere to go")
+        state.navigate(to: a)
+        check(!state.canGoBack, "history: same folder not added")
+        state.navigate(to: b)
+        state.navigate(to: c)
+        check(state.goBack() == b && state.goBack() == a && !state.canGoBack, "history: back in order")
+        check(state.goForward() == b && state.canGoForward, "history: forward in order")
+        state.navigate(to: a)
+        check(!state.canGoForward && state.goBack() == b, "history: a new place replaces forward")
+    }
+
+    await test("parents and paths") { _ in
+        @MainActor func names(_ state: NavigationState) -> [String] { Array(state.pathComponents.map(\.name)) }
+        check(NavigationState(url: URL(filePath: "/")).parentURL == nil, "path: / has no parent")
+        let local = NavigationState(url: URL(filePath: "/usr/bin"))
+        check(local.parentURL?.path == "/usr" && local.pathComponents.map(\.url.path) == ["/", "/usr", "/usr/bin"], "path: local folder")
+
+        let network = NavigationState(url: URL(string: "network://")!)
+        check(!network.canGoToParent && names(network) == ["Network"], "path: Network list")
+        let server = NavigationState(url: URL(string: "network://nas.local")!)
+        check(server.parentURL == URL(string: "network://") && names(server) == ["Network", "nas"], "path: server")
+
+        var share = NavigationState(url: URL(filePath: "/Volumes/docs/one/two"))
+        share.networkMounts[URL(filePath: "/Volumes/docs")] = (hostname: "nas.local", shareName: "Docs")
+        check(names(share) == ["Network", "nas", "Docs", "one", "two"], "path: folder in a share \(names(share))")
+        check(share.parentURL?.path == "/Volumes/docs/one", "path: parent in a share")
+        share.navigate(to: URL(filePath: "/Volumes/docs"))
+        check(share.parentURL == URL(string: "network://nas.local"), "path: a share's parent is its server")
+        share.navigate(to: URL(filePath: "/Volumes/docs-old"))
+        check(!names(share).contains("Network"), "path: similar name isn't in the share")
+    }
 }
