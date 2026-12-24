@@ -1,9 +1,12 @@
 import Foundation
 
 struct FileOperationProgress: Sendable {
-    enum Operation: Sendable {
+    nonisolated enum Operation: Sendable {
         case copy
         case move
+        case trash
+        case delete
+        case emptyTrash
 
         nonisolated var infinitive: String {
             switch self {
@@ -11,6 +14,12 @@ struct FileOperationProgress: Sendable {
                 return "copy"
             case .move:
                 return "move"
+            case .trash:
+                return "move to the Trash"
+            case .delete:
+                return "delete"
+            case .emptyTrash:
+                return "emptying the Trash"
             }
         }
 
@@ -20,6 +29,12 @@ struct FileOperationProgress: Sendable {
                 return "Copy"
             case .move:
                 return "Move"
+            case .trash:
+                return "Move to Trash"
+            case .delete:
+                return "Delete"
+            case .emptyTrash:
+                return "Empty Trash"
             }
         }
 
@@ -29,6 +44,12 @@ struct FileOperationProgress: Sendable {
                 return "Copying"
             case .move:
                 return "Moving"
+            case .trash:
+                return "Moving to Trash"
+            case .delete:
+                return "Deleting"
+            case .emptyTrash:
+                return "Emptying Trash"
             }
         }
     }
@@ -69,9 +90,11 @@ struct FileOperationProgress: Sendable {
 struct FileOperationResult: Sendable {
     let completedSources: Set<URL>
     let errors: [String]
+    /// Items that couldn't be removed without an administrator.
+    var needsPermission: [URL] = []
 
     var allSucceeded: Bool {
-        errors.isEmpty
+        errors.isEmpty && needsPermission.isEmpty
     }
 }
 
@@ -263,6 +286,92 @@ struct FileOperationService: Sendable {
         return FileOperationResult(completedSources: completedSources, errors: errors)
     }
 
+    /// Moves items to the Trash, or deletes them for the other operations.
+    /// Carries on past items that can't be removed.
+    nonisolated func remove(
+        _ urls: [URL],
+        operation: FileOperationProgress.Operation,
+        isCancelled: @escaping @Sendable () -> Bool = { false },
+        progress: @escaping @Sendable (FileOperationProgress) -> Void = { _ in }
+    ) -> FileOperationResult {
+        var completed: Set<URL> = []
+        var errors: [String] = []
+        var needsPermission: [URL] = []
+        var finishedCount = 0
+        var lastReport = Date.distantPast
+
+        func report(_ name: String) {
+            // Small files go far faster than the progress can be drawn.
+            guard Date.now.timeIntervalSince(lastReport) > 0.05 else { return }
+            lastReport = .now
+            progress(FileOperationProgress(
+                operation: operation,
+                completedUnitCount: finishedCount,
+                // One folder can hold anything, so "0 of 1" would say nothing.
+                totalUnitCount: urls.count > 1 ? urls.count : 0,
+                currentItemName: name,
+                statusMessage: nil
+            ))
+        }
+
+        let watcher = RemovalWatcher { url in
+            report(url.lastPathComponent)
+            return !isCancelled()
+        }
+        let fileManager = FileManager()
+        fileManager.delegate = watcher
+
+        withExtendedLifetime(watcher) {
+            for url in urls {
+                if isCancelled() { break }
+                report(url.lastPathComponent)
+                do {
+                    if operation == .trash {
+                        try fileManager.trashItem(at: url, resultingItemURL: nil)
+                    } else {
+                        try fileManager.removeItem(at: url)
+                    }
+                    // A cancel partway through a folder can end without an error.
+                    if operation == .trash || !url.itemExists { completed.insert(url) }
+                } catch {
+                    if isCancelled() { break }
+                    if isPermissionError(error) {
+                        needsPermission.append(url)
+                    } else {
+                        errors.append(error.localizedDescription)
+                    }
+                }
+                finishedCount += 1
+            }
+        }
+        return FileOperationResult(completedSources: completed, errors: errors, needsPermission: needsPermission)
+    }
+
+    /// Hears about each item inside a folder being deleted, and can stop it.
+    private nonisolated final class RemovalWatcher: NSObject, FileManagerDelegate {
+        private let shouldRemove: (URL) -> Bool
+
+        init(shouldRemove: @escaping (URL) -> Bool) {
+            self.shouldRemove = shouldRemove
+        }
+
+        func fileManager(_ fileManager: FileManager, shouldRemoveItemAt url: URL) -> Bool {
+            shouldRemove(url)
+        }
+    }
+
+    private nonisolated func isPermissionError(_ error: Error) -> Bool {
+        let error = error as NSError
+        if error.domain == NSCocoaErrorDomain {
+            if error.code == NSFileWriteNoPermissionError || error.code == NSFileReadNoPermissionError { return true }
+        }
+        if error.domain == NSPOSIXErrorDomain, error.code == Int(EACCES) { return true }
+        if let underlying = error.userInfo[NSUnderlyingErrorKey] as? NSError {
+            return underlying.domain == NSPOSIXErrorDomain && underlying.code == Int(EACCES)
+        }
+        return false
+    }
+
     private nonisolated func makePlan(
         for item: TransferItem,
         operation: FileOperationProgress.Operation
@@ -282,8 +391,8 @@ struct FileOperationService: Sendable {
             isDirectory: isDirectory
         )
 
-        let usesDirectMove = isMove(operation) && isSameVolume(source, destination.deletingLastPathComponent())
-        let requiresCleanup = isMove(operation) && !usesDirectMove
+        let usesDirectMove = operation == .move && isSameVolume(source, destination.deletingLastPathComponent())
+        let requiresCleanup = operation == .move && !usesDirectMove
 
         return RootPlan(
             source: source,
@@ -392,14 +501,5 @@ struct FileOperationService: Sendable {
         error: Error
     ) -> String {
         "Couldn't \(operation.infinitive) \"\(source.lastPathComponent)\": \(error.localizedDescription)"
-    }
-
-    private nonisolated func isMove(_ operation: FileOperationProgress.Operation) -> Bool {
-        switch operation {
-        case .copy:
-            return false
-        case .move:
-            return true
-        }
     }
 }

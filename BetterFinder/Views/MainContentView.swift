@@ -143,14 +143,6 @@ private struct StableFileList: View, Equatable {
                 get: { viewModel.showCopyConfirmation },
                 set: { viewModel.showCopyConfirmation = $0 }
             ),
-            showPermissionError: Binding(
-                get: { viewModel.showPermissionError },
-                set: { viewModel.showPermissionError = $0 }
-            ),
-            permissionErrorItemName: viewModel.permissionErrorItemName,
-            onSkipPermissionItem: { viewModel.skipPermissionItem() },
-            onAuthenticatePermissionItem: { viewModel.authenticatePermissionItem() },
-            onStopPermissionOperation: { viewModel.stopPermissionOperation() },
             currentFolderURL: viewModel.currentURL,
             selection: selectionBinding,
             showNewFolderSheet: $showNewFolderSheet,

@@ -22,7 +22,7 @@ private final class Flag: @unchecked Sendable {
     nonisolated init() {}
 }
 
-private func hdiutil(_ arguments: [String]) throws {
+func hdiutil(_ arguments: [String]) throws {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
     process.arguments = arguments

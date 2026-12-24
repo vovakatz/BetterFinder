@@ -61,7 +61,7 @@ enum ConflictPrompt {
         Task { _ = await show(alert, in: window) }
     }
 
-    private static func show(_ alert: NSAlert, in window: NSWindow?) async -> NSApplication.ModalResponse {
+    static func show(_ alert: NSAlert, in window: NSWindow?) async -> NSApplication.ModalResponse {
         guard let window, window.isVisible else { return alert.runModal() }
         return await alert.beginSheetModal(for: window)
     }

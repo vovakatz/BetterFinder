@@ -350,8 +350,9 @@ struct ContentView: View {
     }
 
     private func emptyTrash() {
-        guard activeVM.emptyTrash() else { return }
-        fileListVM.refreshIfShowingTrash()
-        secondFileListVM.refreshIfShowingTrash()
+        activeVM.emptyTrash {
+            fileListVM.refreshIfShowingTrash()
+            secondFileListVM.refreshIfShowingTrash()
+        }
     }
 }

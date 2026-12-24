@@ -91,16 +91,6 @@ final class FileListViewModel {
     @ObservationIgnored weak var hostWindow: NSWindow?
     @ObservationIgnored private var isResolvingConflicts = false
 
-    // Permission error state (privileged file operations)
-    var showPermissionError = false
-    var permissionErrorItemName: String = ""
-    private var permissionErrorURL: URL?
-    private var remainingTrashItems: [URL] = []
-    private var isPermissionDeletePermanent = false
-    /// Errors from the current trash or delete, held while it stops to ask about
-    /// permissions and shown together at the end.
-    private var deleteErrors: [String] = []
-
     // Move (drop) state
     var showMoveConfirmation = false
     var pendingMoveURLs: [URL] = []
@@ -460,28 +450,19 @@ final class FileListViewModel {
         return currentURL.standardizedFileURL == trashURL.standardizedFileURL
     }
 
-    @discardableResult
-    func emptyTrash() -> Bool {
+    /// `onFinish` isn't called if nothing was deleted.
+    func emptyTrash(onFinish: @escaping () -> Void) {
         guard let trashURL = Self.trashURL else {
             showFailure("The Trash couldn’t be emptied.", "Trash is unavailable.")
-            return false
+            return
         }
-
         do {
-            let trashItems = try FileManager.default.contentsOfDirectory(
-                at: trashURL,
-                includingPropertiesForKeys: nil,
-                options: []
-            )
-
-            for url in trashItems {
-                try FileManager.default.removeItem(at: url)
+            let contents = try FileManager.default.contentsOfDirectory(at: trashURL, includingPropertiesForKeys: nil)
+            remove(contents, operation: .emptyTrash) { removed in
+                if !removed.isEmpty { onFinish() }
             }
-
-            return true
         } catch {
             showFailure("The Trash couldn’t be emptied.", error.localizedDescription)
-            return false
         }
     }
 
@@ -853,25 +834,7 @@ final class FileListViewModel {
     }
 
     func moveToTrash(_ urls: Set<URL>) {
-        let fm = FileManager.default
-        let urlList = Array(urls)
-        for (index, url) in urlList.enumerated() {
-            do {
-                try fm.trashItem(at: url, resultingItemURL: nil)
-                selectedItems.remove(url)
-            } catch {
-                if isPermissionError(error) {
-                    permissionErrorURL = url
-                    permissionErrorItemName = url.lastPathComponent
-                    remainingTrashItems = Array(urlList.suffix(from: index + 1))
-                    isPermissionDeletePermanent = false
-                    showPermissionError = true
-                    return
-                }
-                deleteErrors.append(error.localizedDescription)
-            }
-        }
-        finishDelete()
+        removeFromPane(urls, operation: .trash)
     }
 
     func requestDelete(_ urls: Set<URL>) {
@@ -880,147 +843,32 @@ final class FileListViewModel {
     }
 
     func confirmDelete() {
-        let fm = FileManager.default
-        let urlList = Array(itemsToDelete)
+        let urls = itemsToDelete
         itemsToDelete.removeAll()
-        for (index, url) in urlList.enumerated() {
-            do {
-                try fm.removeItem(at: url)
-                selectedItems.remove(url)
-            } catch {
-                if isPermissionError(error) {
-                    permissionErrorURL = url
-                    permissionErrorItemName = url.lastPathComponent
-                    remainingTrashItems = Array(urlList.suffix(from: index + 1))
-                    isPermissionDeletePermanent = true
-                    showPermissionError = true
-                    return
-                }
-                deleteErrors.append(error.localizedDescription)
-            }
-        }
-        finishDelete()
+        removeFromPane(urls, operation: .delete)
     }
 
-    private func finishDelete() {
-        if !deleteErrors.isEmpty {
-            ConflictPrompt.showErrors(deleteErrors, in: hostWindow)
-            deleteErrors = []
-        }
-        Task { await reload() }
-    }
-
-    // MARK: - Privileged File Operations
-
-    func skipPermissionItem() {
-        showPermissionError = false
-        permissionErrorURL = nil
-        if !remainingTrashItems.isEmpty {
-            let remaining = remainingTrashItems
-            remainingTrashItems = []
-            if isPermissionDeletePermanent {
-                itemsToDelete = Set(remaining)
-                confirmDelete()
-            } else {
-                moveToTrash(Set(remaining))
-            }
-        } else {
-            finishDelete()
+    private func removeFromPane(_ urls: Set<URL>, operation: FileOperationProgress.Operation) {
+        // They stay in the list until they're gone, and mustn't be removed twice.
+        selectedItems.subtract(urls)
+        remove(Array(urls), operation: operation) { [weak self] _ in
+            Task { await self?.reload() }
         }
     }
 
-    func stopPermissionOperation() {
-        showPermissionError = false
-        permissionErrorURL = nil
-        remainingTrashItems = []
-        finishDelete()
-    }
-
-    func authenticatePermissionItem() {
-        guard let url = permissionErrorURL else { return }
-
-        let escapedPath = shellQuote(url.path)
-        let shellCommand: String
-
-        if isPermissionDeletePermanent {
-            shellCommand = "rm -rf \(escapedPath)"
-        } else {
-            let trashDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash")
-            let destURL = uniqueTrashDestination(for: url, in: trashDir)
-            shellCommand = "mv \(escapedPath) \(shellQuote(destURL.path))"
-        }
-
-        let escapedForAppleScript = shellCommand
-            .replacingOccurrences(of: "\\", with: "\\\\")
-            .replacingOccurrences(of: "\"", with: "\\\"")
-        let appleScriptSource = "do shell script \"\(escapedForAppleScript)\" with administrator privileges"
-
-        var errorInfo: NSDictionary?
-        let script = NSAppleScript(source: appleScriptSource)
-        script?.executeAndReturnError(&errorInfo)
-
-        if let errorInfo = errorInfo {
-            let errorNumber = errorInfo[NSAppleScript.errorNumber] as? Int
-            if errorNumber != -128 { // -128 = user cancelled
-                deleteErrors.append(errorInfo[NSAppleScript.errorMessage] as? String
-                    ?? "“\(url.lastPathComponent)” couldn’t be deleted.")
-            }
-        } else {
-            selectedItems.remove(url)
-        }
-
-        showPermissionError = false
-        permissionErrorURL = nil
-
-        if !remainingTrashItems.isEmpty {
-            let remaining = remainingTrashItems
-            remainingTrashItems = []
-            if isPermissionDeletePermanent {
-                itemsToDelete = Set(remaining)
-                confirmDelete()
-            } else {
-                moveToTrash(Set(remaining))
-            }
-        } else {
-            finishDelete()
-        }
-    }
-
-    private func isPermissionError(_ error: Error) -> Bool {
-        let nsError = error as NSError
-        if nsError.domain == NSCocoaErrorDomain &&
-            (nsError.code == NSFileWriteNoPermissionError || nsError.code == NSFileReadNoPermissionError) {
-            return true
-        }
-        if nsError.domain == NSPOSIXErrorDomain && nsError.code == Int(EACCES) {
-            return true
-        }
-        // Check underlying errors
-        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError {
-            if underlying.domain == NSPOSIXErrorDomain && underlying.code == Int(EACCES) {
-                return true
-            }
-        }
-        return false
-    }
-
-    private func shellQuote(_ path: String) -> String {
-        return "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'"
-    }
-
-    private func uniqueTrashDestination(for url: URL, in trashDir: URL) -> URL {
-        let name = url.lastPathComponent
-        var dest = trashDir.appendingPathComponent(name)
-        var counter = 1
-        let fm = FileManager.default
-        while fm.fileExists(atPath: dest.path) {
-            let stem = (name as NSString).deletingPathExtension
-            let ext = (name as NSString).pathExtension
-            let newName = ext.isEmpty ? "\(stem) \(counter)" : "\(stem) \(counter).\(ext)"
-            dest = trashDir.appendingPathComponent(newName)
-            counter += 1
-        }
-        return dest
+    private func remove(
+        _ urls: [URL],
+        operation: FileOperationProgress.Operation,
+        onRemoved: @escaping (Set<URL>) -> Void
+    ) {
+        guard let fileOperationQueue else { return }
+        ItemDeleter.remove(
+            urls,
+            operation: operation,
+            queue: fileOperationQueue,
+            window: { [weak self] in self?.hostWindow },
+            onRemoved: onRemoved
+        )
     }
 
     // MARK: - Compress (Zip)

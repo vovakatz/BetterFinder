@@ -64,13 +64,6 @@ struct FileListView: View {
     var pendingCopyDestinationName: String = ""
     @Binding var showCopyConfirmation: Bool
 
-    // Permission error
-    @Binding var showPermissionError: Bool
-    var permissionErrorItemName: String = ""
-    var onSkipPermissionItem: () -> Void = {}
-    var onAuthenticatePermissionItem: () -> Void = {}
-    var onStopPermissionOperation: () -> Void = {}
-
     var currentFolderURL: URL
 
     @Binding var selection: Set<FileItem.ID>
@@ -199,13 +192,6 @@ struct FileListView: View {
                 Button("Cancel", role: .cancel) {}
             } message: {
                 Text("Copy \(itemsDescription(pendingCopyNames)) to \"\(pendingCopyDestinationName)\"?")
-            }
-            .alert("Item is not movable", isPresented: $showPermissionError) {
-                Button("Skip") { onSkipPermissionItem() }
-                Button("Authenticate") { onAuthenticatePermissionItem() }
-                Button("Stop", role: .cancel) { onStopPermissionOperation() }
-            } message: {
-                Text("You don't have sufficient permissions to move the item \"\(permissionErrorItemName)\".")
             }
             .sheet(isPresented: $showNewFolderSheet) {
                 NewItemSheet(title: "New Folder", placeholder: "Folder name") { name in

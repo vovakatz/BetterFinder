@@ -1,16 +1,20 @@
 import Foundation
 
-/// A copy or move request, either waiting in a `FileOperationQueue` or running.
+/// A copy, move or delete request, either waiting in a `FileOperationQueue` or running.
 struct QueuedFileOperation: Identifiable {
     let id = UUID()
-    let items: [TransferItem]
-    let destination: URL
+    let sources: [URL]
+    /// Nil for operations that remove items.
+    let destination: URL?
     let operation: FileOperationProgress.Operation
+    /// Does the work, in the background.
+    let run: @Sendable (
+        _ isCancelled: @escaping @Sendable () -> Bool,
+        _ progress: @escaping @Sendable (FileOperationProgress) -> Void
+    ) -> FileOperationResult
     /// Called on the main actor once the operation has run, including after a
     /// cancel. Not called for an operation removed from the queue before it started.
     let onFinish: (FileOperationResult) -> Void
-
-    var sources: [URL] { items.map(\.source) }
 
     /// "“Vacation 2025”" for a single item, "3 items" otherwise.
     private var itemsPhrase: String {
@@ -20,18 +24,21 @@ struct QueuedFileOperation: Identifiable {
         return "\(sources.count) items"
     }
 
-    private var destinationName: String {
-        "“\(destination.lastPathComponent)”"
-    }
-
     /// "Copy 3 items to “Archive”"
-    var pendingTitle: String {
-        "\(operation.imperative) \(itemsPhrase) to \(destinationName)"
-    }
+    var pendingTitle: String { title(verb: operation.imperative) }
 
     /// "Copying 3 items to “Archive”"
-    var runningTitle: String {
-        "\(operation.presentParticiple) \(itemsPhrase) to \(destinationName)"
+    var runningTitle: String { title(verb: operation.presentParticiple) }
+
+    private func title(verb: String) -> String {
+        switch operation {
+        case .copy, .move:
+            return "\(verb) \(itemsPhrase) to “\(destination?.lastPathComponent ?? "")”"
+        case .trash, .emptyTrash:
+            return "\(verb): \(itemsPhrase)"
+        case .delete:
+            return "\(verb) \(itemsPhrase)"
+        }
     }
 
     /// The folder the sources came from, when they all share one.
@@ -42,16 +49,18 @@ struct QueuedFileOperation: Identifiable {
     }
 }
 
-/// Runs one window's copy and move operations one at a time, in the order
+/// Runs one window's copy, move and delete operations one at a time, in the order
 /// they were requested, on a background task.
 @Observable
 final class FileOperationQueue {
     private(set) var current: QueuedFileOperation?
+    /// Nil until the operation has run long enough to be worth showing.
     private(set) var progress: FileOperationProgress?
     private(set) var pending: [QueuedFileOperation] = []
 
     @ObservationIgnored private let service = FileOperationService()
     @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var latestProgress: FileOperationProgress?
 
     deinit {
         // The window that owned this queue closed. Stop the running
@@ -66,10 +75,30 @@ final class FileOperationQueue {
         onFinish: @escaping (FileOperationResult) -> Void
     ) {
         guard !items.isEmpty else { return }
+        let service = service
         pending.append(QueuedFileOperation(
-            items: items,
+            sources: items.map(\.source),
             destination: destination,
             operation: operation,
+            run: { service.execute(items: items, operation: operation, isCancelled: $0, progress: $1) },
+            onFinish: onFinish
+        ))
+        startNextIfIdle()
+    }
+
+    /// Moves items to the Trash or deletes them, depending on `operation`.
+    func enqueueRemoval(
+        of urls: [URL],
+        operation: FileOperationProgress.Operation,
+        onFinish: @escaping (FileOperationResult) -> Void
+    ) {
+        guard !urls.isEmpty else { return }
+        let service = service
+        pending.append(QueuedFileOperation(
+            sources: urls,
+            destination: nil,
+            operation: operation,
+            run: { service.remove(urls, operation: operation, isCancelled: $0, progress: $1) },
             onFinish: onFinish
         ))
         startNextIfIdle()
@@ -90,7 +119,7 @@ final class FileOperationQueue {
 
         let next = pending.removeFirst()
         current = next
-        progress = FileOperationProgress(
+        latestProgress = FileOperationProgress(
             operation: next.operation,
             completedUnitCount: 0,
             totalUnitCount: 0,
@@ -98,21 +127,24 @@ final class FileOperationQueue {
             statusMessage: "Preparing..."
         )
 
-        let service = service
         let id = next.id
-        let items = next.items
-        let operation = next.operation
+        let run = next.run
+
+        // Most operations are over in a moment, and showing progress for those
+        // would make the toolbar flicker.
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard let self, self.current?.id == id else { return }
+            self.progress = self.latestProgress
+        }
 
         task = Task.detached(priority: .utility) { [weak self] in
-            let result = service.execute(
-                items: items,
-                operation: operation,
-                isCancelled: { Task.isCancelled }
-            ) { progress in
+            let result = run({ Task.isCancelled }) { progress in
                 DispatchQueue.main.async {
                     // A tick can land after `finish` has moved on to the next operation.
                     guard let self, self.current?.id == id else { return }
-                    self.progress = progress
+                    self.latestProgress = progress
+                    if self.progress != nil { self.progress = progress }
                 }
             }
 
@@ -124,6 +156,7 @@ final class FileOperationQueue {
         guard let finished = current, finished.id == id else { return }
         current = nil
         progress = nil
+        latestProgress = nil
         task = nil
         finished.onFinish(result)
         startNextIfIdle()

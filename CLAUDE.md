@@ -15,7 +15,7 @@ xcodebuild build -project BetterFinder.xcodeproj -scheme BetterFinder -configura
 xcodebuild build -project BetterFinder.xcodeproj -scheme BetterFinder -configuration Release -quiet
 ```
 
-`Tests/run.sh` checks the copy/move logic (`TransferPlanner`, `FileOperationService`), git (`GitService`, `ProcessRunner`) and navigation (`FileListViewModel`). It builds everything except the views and terminal. Nothing else has tests. No linter is configured.
+`Tests/run.sh` checks the copy/move logic (`TransferPlanner`, `FileOperationService`), deleting (`ItemDeleter`), git (`GitService`, `ProcessRunner`) and navigation (`FileListViewModel`). It builds everything except the views and terminal. Nothing else has tests. No linter is configured.
 
 ## Architecture
 
@@ -55,4 +55,5 @@ Single external dependency: **SwiftTerm** (terminal emulation), managed via Swif
 - Search uses glob pattern matching (converted to regex), not substring search
 - Network browsing uses `NWBrowser` for Bonjour discovery and `smbutil` CLI for share enumeration
 - File operations go through `FileListViewModel` which coordinates with `ClipboardService`
+- Copy, move, trash and delete run in the background through the window's `FileOperationQueue`, one at a time
 - Drag-and-drop uses custom `DropDelegate` implementations

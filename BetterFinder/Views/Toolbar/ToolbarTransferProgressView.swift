@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The toolbar slot for copy/move progress. It reads the queue itself, so
+/// The toolbar slot for copy, move and delete progress. It reads the queue itself, so
 /// progress ticks redraw only this slot, not the whole window.
 struct ToolbarTransferProgressSlot: View {
     static let height: CGFloat = 24
@@ -175,8 +175,16 @@ private struct FileOperationQueuePopover: View {
 private struct OperationIcon: View {
     let operation: FileOperationProgress.Operation
 
+    private var symbol: String {
+        switch operation {
+        case .copy: "doc.on.doc"
+        case .move: "arrow.right"
+        case .trash, .delete, .emptyTrash: "trash"
+        }
+    }
+
     var body: some View {
-        Image(systemName: operation == .copy ? "doc.on.doc" : "arrow.right")
+        Image(systemName: symbol)
             .font(.system(size: 11, weight: .medium))
             .foregroundStyle(Color.accentColor)
             .frame(width: 22, height: 22)
