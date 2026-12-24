@@ -5,6 +5,7 @@ private final class FakeNetwork: NetworkService {
     var passwords: [String: String]
     let mountPoint: URL
     var attempts: [String] = []
+    var isOffline = false
 
     init(passwords: [String: String], mountPoint: URL) {
         self.passwords = passwords
@@ -17,12 +18,14 @@ private final class FakeNetwork: NetworkService {
     }
 
     override func enumerateShares(on hostname: String, credentials: NetworkCredentials?) async -> ShareEnumerationResult {
+        if isOffline { return .error("No route to host") }
         guard accepts(hostname, credentials) else { return .authRequired }
         return .success([NetworkShare(id: "\(hostname)/files", name: "files", hostname: hostname, type: .smb)])
     }
 
-    override func mountShare(url: URL, credentials: NetworkCredentials?) async -> URL? {
-        accepts(url.host() ?? "", credentials) ? mountPoint : nil
+    override func mountShare(url: URL, credentials: NetworkCredentials?) async -> MountResult {
+        if isOffline { return .error("No route to host") }
+        return accepts(url.host() ?? "", credentials) ? .mounted(mountPoint) : .authRequired
     }
 }
 
@@ -44,13 +47,13 @@ func runSignInTests() async {
     let list = URL(string: "network://")!
     let right = NetworkCredentials(username: "u", password: "pw-a"), wrong = NetworkCredentials(username: "u", password: "no")
 
-    func pane(at url: URL, _ box: Sandbox) -> (FileListViewModel, FakeNetwork) {
+    func makePane(at url: URL, _ box: Sandbox) -> (FileListViewModel, FakeNetwork) {
         let network = FakeNetwork(passwords: [hostA: "pw-a", hostB: "pw-b"], mountPoint: box.root)
         return (FileListViewModel(startURL: url, networkService: network), network)
     }
 
     await test("signing in after expanding a server") { box in
-        let (pane, network) = pane(at: list, box)
+        let (pane, network) = makePane(at: list, box)
         pane.toggleExpanded(item(urlA))
         await waitUntil { pane.network.signInRequest != nil }
         check(pane.network.signInRequest == .expandServer(urlA), "expand: asks for the server's password")
@@ -73,7 +76,7 @@ func runSignInTests() async {
     }
 
     await test("signing in to an opened server") { box in
-        let (pane, network) = pane(at: urlA, box)
+        let (pane, network) = makePane(at: urlA, box)
         await pane.reload()
         check(pane.network.signInRequest == .openServer(host: hostA), "open: asks for the server's password")
         pane.signIn(for: .openServer(host: hostA), credentials: right)
@@ -91,8 +94,40 @@ func runSignInTests() async {
         check(pane.network.signInRequest == .openServer(host: hostA) && pane.displayItems.isEmpty, "open: asks once it's changed")
     }
 
+    await test("servers that can't be reached") { box in
+        var alerts: [String] = []
+        ConflictPrompt.answer = { alerts.append($0.messageText); return .alertFirstButtonReturn }
+        defer { ConflictPrompt.answer = nil }
+
+        let (pane, network) = makePane(at: urlA, box)
+        network.isOffline = true
+        await pane.reload()
+        check(pane.errorMessage == "No route to host" && pane.network.signInRequest == nil, "offline: opening shows why")
+
+        let (listPane, listNetwork) = makePane(at: list, box)
+        listNetwork.isOffline = true
+        listPane.toggleExpanded(item(urlA))
+        await waitUntil { !alerts.isEmpty }
+        check(alerts == ["The shares on “\(hostA)” couldn’t be listed."] && listPane.expandedFolders.isEmpty, "offline: expanding shows why")
+        alerts = []
+        listPane.openItem(item(shareA))
+        await waitUntil { !alerts.isEmpty }
+        check(alerts == ["The server couldn’t be opened."] && !listPane.isLoading, "offline: mounting shows why")
+        check(listPane.network.signInRequest == nil, "offline: no password asked for")
+    }
+
+    await test("mount errors") { _ in
+        let url = URL(string: "smb://nas.local/docs")!
+        check([EAUTH, EACCES, -5023].allSatisfy { NetworkService.failure($0, url: url) == .authRequired }, "mount: refused password")
+        check(NetworkService.failure(-128, url: url) == .cancelled, "mount: cancelled")
+        check(NetworkService.failure(ENOENT, url: url) == .error("“docs” wasn’t found on “nas.local”."), "mount: missing share")
+        check(NetworkService.failure(EHOSTUNREACH, url: url) == .error("“nas.local” can’t be used: No route to host."), "mount: unreachable")
+        let shares = await NetworkService().enumerateShares(on: "127.0.0.1:1")
+        if case .error(let message) = shares { check(message.contains("refused"), "list: real error \(message)") } else { check(false, "list: not a password problem") }
+    }
+
     await test("prompts for different servers") { box in
-        let (pane, network) = pane(at: list, box)
+        let (pane, network) = makePane(at: list, box)
         pane.toggleExpanded(item(urlA))
         await waitUntil { pane.network.signInRequest != nil }
         // Another server also needs a password while the first prompt is open.

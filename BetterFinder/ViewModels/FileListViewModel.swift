@@ -336,8 +336,9 @@ final class FileListViewModel {
             case .signInNeeded:
                 expandedFolders.remove(url)
                 network.askToSignIn(.expandServer(url))
-            case .failed:
+            case .failed(let message):
                 expandedFolders.remove(url)
+                showFailure("The shares on “\(host)” couldn’t be listed.", message)
             }
             rebuildDisplayItems()
             return
@@ -693,11 +694,12 @@ final class FileListViewModel {
     func attemptMount(_ url: URL, credentials: NetworkCredentials? = nil) async {
         let startedIn = mode
         isLoading = true
-        let mountPoint = await network.mount(url, credentials: credentials)
+        let result = await network.mount(url, credentials: credentials)
         // Mounting can take a while. If the user has moved on, leave them there.
         let isStillWanted = mode == startedIn
         if isStillWanted { isLoading = false }
-        if let mountPoint {
+        switch result {
+        case .mounted(let mountPoint):
             // Track which network host/share this mount came from
             let hostname = url.host() ?? ""
             let shareName = url.lastPathComponent
@@ -705,8 +707,12 @@ final class FileListViewModel {
                 navigationState.networkMounts[mountPoint] = (hostname: hostname, shareName: shareName)
             }
             if isStillWanted { navigate(to: mountPoint) }
-        } else if isStillWanted {
-            network.askToSignIn(.mountShare(url))
+        case .authRequired:
+            if isStillWanted { network.askToSignIn(.mountShare(url)) }
+        case .error(let message):
+            if isStillWanted { showFailure("The server couldn’t be opened.", message) }
+        case .cancelled:
+            break
         }
     }
 

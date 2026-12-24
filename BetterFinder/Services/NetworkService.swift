@@ -87,13 +87,15 @@ class NetworkService {
             result = await ProcessRunner.run("/usr/bin/smbutil", arguments: ["view", "//\(cleanHost)"])
         }
 
-        // Check for auth errors
         if result.exitCode != 0 {
-            let stderr = result.stderr.lowercased()
-            if stderr.contains("authentication") || result.exitCode == 68 || result.exitCode == 77 {
+            // 77 is EX_NOPERM. Connection problems have codes of their own.
+            if result.exitCode == 77 || result.stderr.localizedCaseInsensitiveContains("authentication") {
                 return .authRequired
             }
-            return .error(result.stderr.isEmpty ? "Failed to connect to \(cleanHost)" : result.stderr)
+            let message = result.stderr
+                .replacingOccurrences(of: "smbutil: ", with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return .error(message.isEmpty ? "Failed to connect to \(cleanHost)" : message)
         }
 
         return .success(parseShareOutput(result.stdout, hostname: hostname))
@@ -122,7 +124,7 @@ class NetworkService {
     // MARK: - Mounting
 
     /// Without credentials, macOS uses any it has saved and may ask for them itself.
-    func mountShare(url: URL, credentials: NetworkCredentials? = nil) async -> URL? {
+    func mountShare(url: URL, credentials: NetworkCredentials? = nil) async -> MountResult {
         let hasCredentials = credentials?.username.isEmpty == false
         let user = hasCredentials ? credentials?.username : nil
         let password = hasCredentials ? credentials?.password : nil
@@ -133,7 +135,7 @@ class NetworkService {
         }
     }
 
-    private nonisolated static func mount(_ url: URL, user: String?, password: String?) -> URL? {
+    private nonisolated static func mount(_ url: URL, user: String?, password: String?) -> MountResult {
         let options = NSMutableDictionary()
         // If these credentials are refused, the app asks again.
         if user != nil { options[kNAUIOptionKey] = kNAUIOptionNoUI }
@@ -142,9 +144,33 @@ class NetworkService {
             url as CFURL, nil, user as CFString?, password as CFString?, options, nil, &mountPoints
         )
         let paths = mountPoints?.takeRetainedValue() as? [String]
-        if status == EEXIST { return existingMount(of: url) }
-        guard status == 0, let path = paths?.first else { return nil }
-        return URL(filePath: path, directoryHint: .isDirectory)
+        if status == 0, let path = paths?.first {
+            return .mounted(URL(filePath: path, directoryHint: .isDirectory))
+        }
+        if status == EEXIST, let mount = existingMount(of: url) { return .mounted(mount) }
+        return failure(status, url: url)
+    }
+
+    /// Positive codes are from errno, negative ones from macOS.
+    nonisolated static func failure(_ status: Int32, url: URL) -> MountResult {
+        let host = url.host() ?? "The server"
+        switch status {
+        // The last three: AFP access denied, AFP not signed in, no guests allowed.
+        case EAUTH, ENEEDAUTH, EACCES, EPERM, -5000, -5023, -6004:
+            return .authRequired
+        case ECANCELED, -128:
+            return .cancelled
+        case ENOENT:
+            return .error("“\(url.lastPathComponent)” wasn’t found on “\(host)”.")
+        case ENETFSPWDNEEDSCHANGE:
+            return .error("Your password for “\(host)” has to be changed first.")
+        case ENETFSACCOUNTRESTRICTED:
+            return .error("Your account on “\(host)” is restricted.")
+        case 1...:
+            return .error("“\(host)” can’t be used: \(String(cString: strerror(status))).")
+        default:
+            return .error("“\(host)” can’t be used (error \(status)).")
+        }
     }
 
     private nonisolated static func existingMount(of url: URL) -> URL? {

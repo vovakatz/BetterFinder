@@ -50,7 +50,7 @@ final class NetworkSession {
         }
     }
 
-    func mount(_ url: URL, credentials: NetworkCredentials?) async -> URL? {
+    func mount(_ url: URL, credentials: NetworkCredentials?) async -> MountResult {
         await service.mountShare(url: url, credentials: credentials)
     }
 

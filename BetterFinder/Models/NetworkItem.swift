@@ -51,6 +51,14 @@ enum SignInRequest: Identifiable, Hashable {
     }
 }
 
+enum MountResult: Equatable {
+    case mounted(URL)
+    case authRequired
+    /// The user closed the sign-in window that macOS showed.
+    case cancelled
+    case error(String)
+}
+
 enum ShareEnumerationResult {
     case success([NetworkShare])
     case authRequired
