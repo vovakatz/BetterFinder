@@ -2,7 +2,7 @@ import AppKit
 
 /// Stands in for servers that each accept one password.
 private final class FakeNetwork: NetworkService {
-    let passwords: [String: String]
+    var passwords: [String: String]
     let mountPoint: URL
     var attempts: [String] = []
 
@@ -52,14 +52,14 @@ func runSignInTests() async {
     await test("signing in after expanding a server") { box in
         let (pane, network) = pane(at: list, box)
         pane.toggleExpanded(item(urlA))
-        await waitUntil { pane.signInRequest != nil }
-        check(pane.signInRequest == .expandServer(urlA), "expand: asks for the server's password")
+        await waitUntil { pane.network.signInRequest != nil }
+        check(pane.network.signInRequest == .expandServer(urlA), "expand: asks for the server's password")
         check(!pane.expandedFolders.contains(urlA), "expand: collapsed until signed in")
 
         pane.signIn(for: .expandServer(urlA), credentials: wrong)
-        check(pane.signInRequest == nil, "expand: prompt closes")
-        await waitUntil { pane.signInRequest != nil }
-        check(pane.signInRequest == .expandServer(urlA), "expand: wrong password asks again")
+        check(pane.network.signInRequest == nil, "expand: prompt closes")
+        await waitUntil { pane.network.signInRequest != nil }
+        check(pane.network.signInRequest == .expandServer(urlA), "expand: wrong password asks again")
 
         pane.signIn(for: .expandServer(urlA), credentials: right)
         await waitUntil { pane.childItems[urlA] != nil }
@@ -73,28 +73,38 @@ func runSignInTests() async {
     }
 
     await test("signing in to an opened server") { box in
-        let (pane, _) = pane(at: urlA, box)
+        let (pane, network) = pane(at: urlA, box)
         await pane.reload()
-        check(pane.signInRequest == .openServer(host: hostA), "open: asks for the server's password")
+        check(pane.network.signInRequest == .openServer(host: hostA), "open: asks for the server's password")
         pane.signIn(for: .openServer(host: hostA), credentials: right)
         await waitUntil { !pane.displayItems.isEmpty }
         check(pane.displayItems.map(\.fileItem.name) == ["files"], "open: shares appear")
+
+        // Coming back from a share, for example.
+        await pane.reload()
+        check(pane.network.signInRequest == nil && pane.displayItems.count == 1, "open: doesn't ask again")
+
+        network.passwords[hostA] = "changed"
+        network.attempts = []
+        await pane.reload()
+        check(network.attempts == ["\(hostA) pw-a", "\(hostA) -"], "open: old password refused, then tried as a guest")
+        check(pane.network.signInRequest == .openServer(host: hostA) && pane.displayItems.isEmpty, "open: asks once it's changed")
     }
 
     await test("prompts for different servers") { box in
         let (pane, network) = pane(at: list, box)
         pane.toggleExpanded(item(urlA))
-        await waitUntil { pane.signInRequest != nil }
+        await waitUntil { pane.network.signInRequest != nil }
         // Another server also needs a password while the first prompt is open.
         pane.toggleExpanded(item(urlB))
         await waitUntil { network.attempts.count == 2 && !pane.expandedFolders.contains(urlB) }
-        check(pane.signInRequest == .expandServer(urlA), "two servers: open prompt isn't replaced")
+        check(pane.network.signInRequest == .expandServer(urlA), "two servers: open prompt isn't replaced")
 
         // Cancel the first, then open a share on the other.
-        pane.signInRequest = nil
+        pane.network.signInRequest = nil
         pane.openItem(item(shareB))
-        await waitUntil { pane.signInRequest != nil }
-        check(pane.signInRequest?.host == hostB, "cancelled prompt: next one names the right server")
+        await waitUntil { pane.network.signInRequest != nil }
+        check(pane.network.signInRequest?.host == hostB, "cancelled prompt: next one names the right server")
         network.attempts = []
         pane.signIn(for: .mountShare(shareB), credentials: NetworkCredentials(username: "u", password: "pw-b"))
         await waitUntil { pane.currentURL == box.root }

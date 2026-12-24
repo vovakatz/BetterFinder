@@ -36,7 +36,7 @@ HSplitView
 
 - **Models/** — Data types: `FileItem`, `NavigationState`, `SidebarItem`, `WidgetType`, `SortCriteria`, `NetworkItem`, `TerminalTheme`
 - **ViewModels/** — `FileListViewModel` (core: file browsing, selection, file ops, directory monitoring, search) and `SidebarViewModel` (favorites, volumes)
-- **Services/** — System integrations: `FileSystemService`, `NetworkService` (Bonjour/SMB), `GitService`, `SystemMonitorService`, `ClipboardService`, `TerminalSession`, `VolumeService`, `ProcessRunner` (runs CLI tools; use it instead of `Process`), `PasswordPrompt` (runs a tool that needs a password; never put one in arguments)
+- **Services/** — System integrations: `FileSystemService`, `NetworkService` (Bonjour/SMB), `NetworkSession` (a pane's sign-ins and known passwords), `GitService`, `SystemMonitorService`, `ClipboardService`, `TerminalSession`, `VolumeService`, `ProcessRunner` (runs CLI tools; use it instead of `Process`), `PasswordPrompt` (runs a tool that needs a password; never put one in arguments)
 - **Views/** — SwiftUI views organized by feature (file list, sidebar, toolbar, widgets, network sheets)
 - **Extensions/** — Helpers on `URL`, `Date`, `Int64`
 

@@ -15,7 +15,7 @@ struct DisplayItem: Identifiable {
 @Observable
 final class FileListViewModel {
     private let fileSystemService = FileSystemService()
-    private let networkService: NetworkService
+    let network: NetworkSession
     private let tagQueryService = TagQueryService()
     private let xattrObserver = TagFSEventsObserver()
 
@@ -105,11 +105,7 @@ final class FileListViewModel {
     var pendingCopyNames: [String] { pendingCopyURLs.map { $0.lastPathComponent } }
     var pendingCopyDestinationName: String { (pendingCopyDestination ?? currentURL).lastPathComponent }
 
-    // Network auth state
-    /// The sign-in prompt being shown, if any.
-    var signInRequest: SignInRequest?
     var showConnectToServer = false
-    private var storedCredentials: [String: NetworkCredentials] = [:]  // hostname -> creds
     private var directoryMonitors: [URL: DispatchSourceFileSystemObject] = [:]
     private var refreshDebounceTask: Task<Void, Never>?
     private var pollingTask: Task<Void, Never>?
@@ -218,7 +214,7 @@ final class FileListViewModel {
     }
 
     init(startURL: URL? = nil, networkService: NetworkService = NetworkService()) {
-        self.networkService = networkService
+        self.network = NetworkSession(service: networkService)
         let resolvedStart = startURL ?? AppSettings.shared.initialURL()
         self.navigationState = NavigationState(url: resolvedStart)
         self.mode = .directory(resolvedStart)
@@ -323,23 +319,18 @@ final class FileListViewModel {
             // Expanding a network host — enumerate its shares
             let host = url.host() ?? ""
             guard !host.isEmpty else { return }
-            let creds = credentials ?? storedCredentials[host] ?? KeychainService.load(for: host)
-            let result = await networkService.enumerateShares(on: host, credentials: creds)
+            let result = await network.shares(on: host, credentials: credentials)
             guard id == loadID else { return }
             switch result {
-            case .success(let shares):
-                if let creds { storedCredentials[host] = creds }
-                childItems[url] = networkService.sharesAsFileItems(shares)
-                rebuildDisplayItems()
-            case .authRequired:
-                // Need auth to list shares — prompt, then retry
-                askToSignIn(.expandServer(url))
+            case .loaded(let shares):
+                childItems[url] = shares
+            case .signInNeeded:
                 expandedFolders.remove(url)
-                rebuildDisplayItems()
-            case .error:
+                network.askToSignIn(.expandServer(url))
+            case .failed:
                 expandedFolders.remove(url)
-                rebuildDisplayItems()
             }
+            rebuildDisplayItems()
             return
         }
 
@@ -360,10 +351,8 @@ final class FileListViewModel {
         if scheme == "network" {
             navigate(to: item.url)
         } else if scheme == "smb" || scheme == "afp" {
-            // Use stored or keychain credentials if available
-            let host = item.url.host() ?? ""
-            let creds = storedCredentials[host] ?? KeychainService.load(for: host)
-            Task { await attemptMount(item.url, credentials: creds) }
+            let credentials = network.knownCredentials(for: item.url.host() ?? "")
+            Task { await attemptMount(item.url, credentials: credentials) }
         } else if item.isDirectory {
             navigate(to: item.url)
         } else if let folder = linkedFolder(of: item.url) {
@@ -503,37 +492,24 @@ final class FileListViewModel {
     private func reloadNetwork(credentials: NetworkCredentials?, id: Int) async {
         let host = currentURL.host() ?? ""
         if host.isEmpty {
-            networkService.startDiscovery()
-            // Brief delay to let Bonjour discover hosts
-            try? await Task.sleep(for: .milliseconds(1500))
+            let hosts = await network.hosts()
             guard id == loadID else { return }
-            items = networkService.hostsAsFileItems()
-        } else {
-            let result = await networkService.enumerateShares(on: host, credentials: credentials)
-            guard id == loadID else { return }
-            switch result {
-            case .success(let shares):
-                // Store credentials for later use when mounting shares on this host
-                if let creds = credentials {
-                    storedCredentials[host] = creds
-                }
-                items = networkService.sharesAsFileItems(shares)
-                if shares.isEmpty {
-                    errorMessage = "No shares found on \(host)"
-                }
-            case .authRequired:
-                // Try keychain credentials before prompting the user
-                if credentials == nil, let saved = KeychainService.load(for: host) {
-                    storedCredentials[host] = saved
-                    await reloadNetwork(credentials: saved, id: id)
-                    return
-                }
-                items = []
-                askToSignIn(.openServer(host: host))
-            case .error(let message):
-                items = []
-                errorMessage = message
-            }
+            items = hosts
+            return
+        }
+
+        let result = await network.shares(on: host, credentials: credentials)
+        guard id == loadID else { return }
+        switch result {
+        case .loaded(let shares):
+            items = shares
+            if shares.isEmpty { errorMessage = "No shares found on \(host)" }
+        case .signInNeeded:
+            items = []
+            network.askToSignIn(.openServer(host: host))
+        case .failed(let message):
+            items = []
+            errorMessage = message
         }
     }
 
@@ -708,7 +684,7 @@ final class FileListViewModel {
     func attemptMount(_ url: URL, credentials: NetworkCredentials? = nil) async {
         let startedIn = mode
         isLoading = true
-        let mountPoint = await networkService.mountShare(url: url, credentials: credentials)
+        let mountPoint = await network.mount(url, credentials: credentials)
         // Mounting can take a while. If the user has moved on, leave them there.
         let isStillWanted = mode == startedIn
         if isStillWanted { isLoading = false }
@@ -721,23 +697,13 @@ final class FileListViewModel {
             }
             if isStillWanted { navigate(to: mountPoint) }
         } else if isStillWanted {
-            askToSignIn(.mountShare(url))
+            network.askToSignIn(.mountShare(url))
         }
-    }
-
-    /// Leaves an open prompt alone, so a password being typed for one server
-    /// can't end up at another.
-    private func askToSignIn(_ request: SignInRequest) {
-        guard signInRequest == nil else { return }
-        signInRequest = request
     }
 
     /// Retries what `request` was for, using the credentials entered.
     func signIn(for request: SignInRequest, credentials: NetworkCredentials) {
-        signInRequest = nil
-        if credentials.saveToKeychain, !request.host.isEmpty {
-            KeychainService.save(username: credentials.username, password: credentials.password, for: request.host)
-        }
+        network.finishPrompt(for: request, credentials: credentials)
 
         switch request {
         case .openServer(let host):
@@ -754,19 +720,10 @@ final class FileListViewModel {
     }
 
     func connectToServer(urlString: String) {
-        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed),
-              url.scheme == "smb" || url.scheme == "afp" else {
+        guard let url = NetworkSession.serverURL(from: urlString) else {
             showFailure("The server address isn’t valid.", "Use smb:// or afp:// format.")
             return
         }
-        // Save to recent servers
-        var recents = UserDefaults.standard.stringArray(forKey: "recentServers") ?? []
-        recents.removeAll { $0 == trimmed }
-        recents.insert(trimmed, at: 0)
-        if recents.count > 10 { recents = Array(recents.prefix(10)) }
-        UserDefaults.standard.set(recents, forKey: "recentServers")
-
         Task { await attemptMount(url) }
     }
 

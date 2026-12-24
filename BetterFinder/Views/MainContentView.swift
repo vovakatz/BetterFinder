@@ -14,6 +14,7 @@ struct MainContentView: View, Equatable {
 
     var body: some View {
         @Bindable var vm = viewModel
+        @Bindable var network = viewModel.network
         VStack(spacing: 0) {
             ToolbarView(
                 pathComponents: vm.pathComponents,
@@ -62,7 +63,7 @@ struct MainContentView: View, Equatable {
                 viewModel.connectToServer(urlString: urlString)
             }
         }
-        .sheet(item: $vm.signInRequest) { request in
+        .sheet(item: $network.signInRequest) { request in
             AuthenticationSheet(serverName: request.host.isEmpty ? "Server" : request.host) { credentials in
                 viewModel.signIn(for: request, credentials: credentials)
             }
