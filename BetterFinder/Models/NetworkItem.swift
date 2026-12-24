@@ -5,6 +5,30 @@ enum NetworkServiceType: String, Hashable {
     case afp
 }
 
+/// The host part of a server's address, as it appears in its URLs.
+nonisolated enum ServerAddress {
+    private static let serviceSuffix = "._smb._tcp.local"
+
+    /// The address of a server found on the local network. Names that can't be
+    /// host names, such as "My Mac", are reached through their Bonjour service.
+    static func host(forServiceName name: String) -> String {
+        let plain = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-")
+        if name.unicodeScalars.allSatisfy(plain.contains) { return name + ".local" }
+        let allowed = plain.union(CharacterSet(charactersIn: "._"))
+        return (name.addingPercentEncoding(withAllowedCharacters: allowed) ?? "") + serviceSuffix
+    }
+
+    /// What to call the server when talking to the user.
+    static func displayName(_ host: String) -> String {
+        var name = host
+        for suffix in [serviceSuffix, ".local"] where name.lowercased().hasSuffix(suffix) {
+            name.removeLast(suffix.count)
+            break
+        }
+        return name.removingPercentEncoding ?? name
+    }
+}
+
 struct NetworkHost: Identifiable, Hashable {
     let id: String
     let name: String
@@ -23,7 +47,10 @@ struct NetworkShare: Identifiable, Hashable {
     let type: NetworkServiceType
 
     var mountURL: URL {
-        URL(string: "\(type.rawValue)://\(hostname)/\(name)")!
+        // Escaped, since a share's name can contain spaces, "#", "?" or "%".
+        let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/;"))
+        let path = name.addingPercentEncoding(withAllowedCharacters: allowed) ?? name
+        return URL(string: "\(type.rawValue)://\(hostname)/\(path)")!
     }
 }
 

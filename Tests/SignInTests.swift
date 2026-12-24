@@ -108,7 +108,7 @@ func runSignInTests() async {
         listNetwork.isOffline = true
         listPane.toggleExpanded(item(urlA))
         await waitUntil { !alerts.isEmpty }
-        check(alerts == ["The shares on “\(hostA)” couldn’t be listed."] && listPane.expandedFolders.isEmpty, "offline: expanding shows why")
+        check(alerts == ["The shares on “\(ServerAddress.displayName(hostA))” couldn’t be listed."] && listPane.expandedFolders.isEmpty, "offline: expanding shows why")
         alerts = []
         listPane.openItem(item(shareA))
         await waitUntil { !alerts.isEmpty }
@@ -120,8 +120,8 @@ func runSignInTests() async {
         let url = URL(string: "smb://nas.local/docs")!
         check([EAUTH, EACCES, -5023].allSatisfy { NetworkService.failure($0, url: url) == .authRequired }, "mount: refused password")
         check(NetworkService.failure(-128, url: url) == .cancelled, "mount: cancelled")
-        check(NetworkService.failure(ENOENT, url: url) == .error("“docs” wasn’t found on “nas.local”."), "mount: missing share")
-        check(NetworkService.failure(EHOSTUNREACH, url: url) == .error("“nas.local” can’t be used: No route to host."), "mount: unreachable")
+        check(NetworkService.failure(ENOENT, url: url) == .error("“docs” wasn’t found on “nas”."), "mount: missing share")
+        check(NetworkService.failure(EHOSTUNREACH, url: url) == .error("“nas” can’t be used: No route to host."), "mount: unreachable")
         let shares = await NetworkService().enumerateShares(on: "127.0.0.1:1")
         if case .error(let message) = shares { check(message.contains("refused"), "list: real error \(message)") } else { check(false, "list: not a password problem") }
     }
@@ -162,5 +162,37 @@ func runSignInTests() async {
         check(NetworkSession.serverURL(from: "http://nas") == nil && RecentServers.all.count == 3, "recents: bad address not added")
         for i in 0..<12 { RecentServers.add("smb://nas/\(i)") }
         check(RecentServers.all.count == 10 && RecentServers.all.first == "smb://nas/11", "recents: newest ten kept")
+    }
+
+    await test("share names") { _ in
+        // The format smbutil uses: "%-48s%-8s%s".
+        func line(_ name: String, _ type: String, _ comment: String = "") -> String {
+            let pad = { (text: String, width: Int) in text + String(repeating: " ", count: max(0, width - text.utf8.count)) }
+            return pad(name, 48) + pad(type, 8) + comment
+        }
+        let long = "A share with a very long name that goes past the column"
+        let output = [
+            line("Share", "Type", "Comments"), String(repeating: "-", count: 31),
+            line("docs", "Disk", "Shared docs"), line("Time Machine", "Disk"), line("Müsik & Disk 2", "Disk"), line(long, "Disk", "x"),
+            line("50% #1?", "Disk"), line("IPC$", "Pipe", "Not a Disk    really"), line("Office Printer", "Printer"), "", "7 shares listed"
+        ].joined(separator: "\n")
+        let shares = NetworkService.parseShareOutput(output, hostname: "nas.local")
+        let names = shares.map { $0.name }
+        check(names == ["docs", "Time Machine", "Müsik & Disk 2", long, "50% #1?"], "shares: names read whole \(names)")
+        check(shares.map { $0.mountURL.lastPathComponent } == names, "shares: names survive in the address")
+        check(shares.allSatisfy { $0.mountURL.host() == "nas.local" && $0.mountURL.query() == nil }, "shares: address leads to the server")
+    }
+
+    await test("server names") { _ in
+        check(ServerAddress.host(forServiceName: "Diskstation") == "Diskstation.local", "server: plain name")
+        for name in ["My Mac", "Vova’s MacBook Pro (2)", "50% #1?", "a/b:c@d", "Müsik", "Mac.2"] {
+            let host = ServerAddress.host(forServiceName: name)
+            let url = NetworkHost(id: name, name: name, hostname: host, services: [.smb]).networkURL
+            check(url.host() == host, "server \(name): address survives in a URL \(url)")
+            let state = NavigationState(url: url)
+            check(state.pathComponents.map { $0.name } == ["Network", name], "server \(name): shown by name")
+            let share = NetworkShare(id: "", name: "docs", hostname: url.host() ?? "", type: .smb).mountURL
+            check(share.host() == host && share.path == "/docs", "server \(name): share address \(share)")
+        }
     }
 }

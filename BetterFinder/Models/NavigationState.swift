@@ -61,7 +61,7 @@ struct NavigationState {
             let rootNetworkURL = URL(string: "network://")!
             components.append((name: "Network", url: rootNetworkURL))
             if let host = currentURL.host(), !host.isEmpty {
-                let displayName = host.replacingOccurrences(of: ".local", with: "")
+                let displayName = ServerAddress.displayName(host)
                 components.append((name: displayName, url: currentURL))
             }
             return components
@@ -72,7 +72,7 @@ struct NavigationState {
             var components: [(name: String, url: URL)] = []
             let rootNetworkURL = URL(string: "network://")!
             let hostURL = URL(string: "network://\(mount.hostname)")!
-            let displayHost = mount.hostname.replacingOccurrences(of: ".local", with: "")
+            let displayHost = ServerAddress.displayName(mount.hostname)
 
             components.append((name: "Network", url: rootNetworkURL))
             components.append((name: displayHost, url: hostURL))

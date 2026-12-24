@@ -215,7 +215,7 @@ final class FileListViewModel {
     var directoryTitle: String {
         if navigationState.isNetworkURL {
             if let host = currentURL.host(), !host.isEmpty {
-                return host.replacingOccurrences(of: ".local", with: "")
+                return ServerAddress.displayName(host)
             }
             return "Network"
         }
@@ -338,7 +338,7 @@ final class FileListViewModel {
                 network.askToSignIn(.expandServer(url))
             case .failed(let message):
                 expandedFolders.remove(url)
-                showFailure("The shares on “\(host)” couldn’t be listed.", message)
+                showFailure("The shares on “\(ServerAddress.displayName(host))” couldn’t be listed.", message)
             }
             rebuildDisplayItems()
             return
@@ -513,7 +513,7 @@ final class FileListViewModel {
         switch result {
         case .loaded(let shares):
             items = shares
-            if shares.isEmpty { errorMessage = "No shares found on \(host)" }
+            if shares.isEmpty { errorMessage = "No shares found on \(ServerAddress.displayName(host))" }
         case .signInNeeded:
             items = []
             network.askToSignIn(.openServer(host: host))

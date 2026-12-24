@@ -51,7 +51,7 @@ class NetworkService {
         for result in results {
             guard case let .service(name, _, _, _) = result.endpoint else { continue }
 
-            let hostname = "\(name).local"
+            let hostname = ServerAddress.host(forServiceName: name)
             let id = hostname.lowercased()
 
             if let index = discoveredHosts.firstIndex(where: { $0.id == id }) {
@@ -71,7 +71,8 @@ class NetworkService {
     // MARK: - Share Enumeration
 
     func enumerateShares(on hostname: String, credentials: NetworkCredentials? = nil) async -> ShareEnumerationResult {
-        let cleanHost = hostname.replacingOccurrences(of: ".local", with: "")
+        // smbutil finds plain names itself, but needs the full address of a service.
+        let cleanHost = hostname.hasSuffix("._tcp.local") ? hostname : hostname.replacingOccurrences(of: ".local", with: "")
 
         let result: ProcessResult
         if let credentials, !credentials.username.isEmpty {
@@ -95,30 +96,30 @@ class NetworkService {
             let message = result.stderr
                 .replacingOccurrences(of: "smbutil: ", with: "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            return .error(message.isEmpty ? "Failed to connect to \(cleanHost)" : message)
+            return .error(message.isEmpty ? "Failed to connect to \(ServerAddress.displayName(hostname))" : message)
         }
 
-        return .success(parseShareOutput(result.stdout, hostname: hostname))
+        return .success(Self.parseShareOutput(result.stdout, hostname: hostname))
     }
 
-    private func parseShareOutput(_ output: String, hostname: String) -> [NetworkShare] {
-        var parsed: [NetworkShare] = []
-        let lines = output.components(separatedBy: "\n")
-        for line in lines {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            guard trimmed.contains("Disk") else { continue }
-            // Format: "ShareName          Disk    description"
-            let parts = trimmed.components(separatedBy: CharacterSet.whitespaces).filter { !$0.isEmpty }
-            guard let shareName = parts.first, !shareName.isEmpty else { continue }
-            let share = NetworkShare(
-                id: "\(hostname)/\(shareName)",
-                name: shareName,
-                hostname: hostname,
-                type: .smb
-            )
-            parsed.append(share)
+    /// Reads the shares from what `smbutil view` prints. Each line has the name
+    /// in the first 48 bytes, the type in the next 8, then a comment.
+    nonisolated static func parseShareOutput(_ output: String, hostname: String) -> [NetworkShare] {
+        output.split(separator: "\n").compactMap { line in
+            let bytes = Array(line.utf8)
+            let disk = Array("Disk    ".utf8)
+            guard bytes.count >= 48 else { return nil }
+
+            // A longer name pushes the type to the right.
+            var type = 48
+            let isOtherType = ["Pipe    ", "Printer "].contains { bytes[48...].starts(with: $0.utf8) }
+            while !isOtherType, type < bytes.count, !bytes[type...].starts(with: disk) { type += 1 }
+            guard !isOtherType, type < bytes.count else { return nil }
+
+            let name = String(decoding: bytes[..<type], as: UTF8.self).trimmingCharacters(in: .whitespaces)
+            guard !name.isEmpty else { return nil }
+            return NetworkShare(id: "\(hostname)/\(name)", name: name, hostname: hostname, type: .smb)
         }
-        return parsed
     }
 
     // MARK: - Mounting
@@ -153,7 +154,7 @@ class NetworkService {
 
     /// Positive codes are from errno, negative ones from macOS.
     nonisolated static func failure(_ status: Int32, url: URL) -> MountResult {
-        let host = url.host() ?? "The server"
+        let host = url.host().map(ServerAddress.displayName) ?? "The server"
         switch status {
         // The last three: AFP access denied, AFP not signed in, no guests allowed.
         case EAUTH, ENEEDAUTH, EACCES, EPERM, -5000, -5023, -6004:

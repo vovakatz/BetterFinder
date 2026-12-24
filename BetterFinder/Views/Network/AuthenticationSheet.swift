@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct AuthenticationSheet: View {
-    let serverName: String
+    let host: String
     let onAuthenticate: (NetworkCredentials) -> Void
 
     @Environment(\.dismiss) private var dismiss
@@ -19,7 +19,7 @@ struct AuthenticationSheet: View {
             Text("Authentication Required")
                 .font(.headline)
 
-            Text("Enter credentials for \"\(serverName)\"")
+            Text("Enter credentials for \"\(host.isEmpty ? "Server" : ServerAddress.displayName(host))\"")
                 .foregroundStyle(.secondary)
 
             VStack(spacing: 8) {
@@ -59,7 +59,7 @@ struct AuthenticationSheet: View {
         .frame(width: 360)
         .onAppear {
             // Pre-fill from keychain if credentials exist
-            if let saved = KeychainService.load(for: serverName) {
+            if let saved = KeychainService.load(for: host) {
                 username = saved.username
                 password = saved.password
                 saveToKeychain = true

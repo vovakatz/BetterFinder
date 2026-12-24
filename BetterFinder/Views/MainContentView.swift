@@ -64,7 +64,7 @@ struct MainContentView: View, Equatable {
             }
         }
         .sheet(item: $network.signInRequest) { request in
-            AuthenticationSheet(serverName: request.host.isEmpty ? "Server" : request.host) { credentials in
+            AuthenticationSheet(host: request.host) { credentials in
                 viewModel.signIn(for: request, credentials: credentials)
             }
         }
