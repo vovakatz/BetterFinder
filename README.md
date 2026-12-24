@@ -76,7 +76,7 @@ A powerful, feature-rich macOS file manager built with SwiftUI. BetterFinder bri
 
 ### Network Browsing
 
-- **Bonjour discovery** — automatically discovers SMB and AFP network hosts on the local network
+- **Bonjour discovery** — lists SMB and AFP servers on the local network as they appear (needs Local Network access in System Settings)
 - **SMB share enumeration** — browse available shares on discovered hosts
 - **Mount network shares** — mount SMB/AFP shares directly from the file browser
 - **Connect to Server** — manually connect via `smb://` or `afp://` URL

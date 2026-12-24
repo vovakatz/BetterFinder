@@ -17,11 +17,21 @@ final class NetworkSession {
 
     // MARK: - Browsing
 
-    func hosts() async -> [FileItem] {
+    /// The servers found so far.
+    var servers: [FileItem] { service.hostsAsFileItems() }
+    var discoveryProblem: DiscoveryProblem? { service.discoveryProblem }
+    var discoveryTimeout: Duration { service.discoveryTimeout }
+
+    /// Looks for servers until `stopLookingForServers`. `onChange` is called
+    /// each time `servers` or `discoveryProblem` may have changed.
+    func lookForServers(onChange: @escaping () -> Void) {
+        service.onDiscoveryChange = onChange
         service.startDiscovery()
-        // Brief delay to let Bonjour discover hosts
-        try? await Task.sleep(for: .milliseconds(1500))
-        return service.hostsAsFileItems()
+    }
+
+    func stopLookingForServers() {
+        service.onDiscoveryChange = nil
+        service.stopDiscovery()
     }
 
     enum Shares {

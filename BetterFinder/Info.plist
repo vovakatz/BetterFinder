@@ -30,6 +30,13 @@
 	<string>BetterFinder needs access to your Documents folder to browse and manage files.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
 	<string>BetterFinder needs access to your Downloads folder to browse and manage files.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>BetterFinder looks for file servers on your network, so it can list them under Network and open their shared folders.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_smb._tcp</string>
+		<string>_afpovertcp._tcp</string>
+	</array>
 	<key>NSAppleEventsUsageDescription</key>
 	<string>BetterFinder uses System Events to type filenames into Terminal windows when you choose "Open in Terminal" on a file.</string>
 	<key>NSHumanReadableCopyright</key>

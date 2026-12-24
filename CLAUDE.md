@@ -15,7 +15,7 @@ xcodebuild build -project BetterFinder.xcodeproj -scheme BetterFinder -configura
 xcodebuild build -project BetterFinder.xcodeproj -scheme BetterFinder -configuration Release -quiet
 ```
 
-`Tests/run.sh` checks the copy/move logic (`TransferPlanner`, `FileOperationService`), deleting (`ItemDeleter`), the preview editor's file handling (`EditedFile`), git (`GitService`, `ProcessRunner`), typing passwords to tools (`PasswordPrompt`), navigation, creating, renaming and network sign-in (`FileListViewModel`). It builds everything except the views and terminal. Nothing else has tests. No linter is configured.
+`Tests/run.sh` checks the copy/move logic (`TransferPlanner`, `FileOperationService`), deleting (`ItemDeleter`), the preview editor's file handling (`EditedFile`), git (`GitService`, `ProcessRunner`), typing passwords to tools (`PasswordPrompt`), navigation, creating, renaming, the Network list and network sign-in (`FileListViewModel`). It builds everything except the views and terminal. Nothing else has tests. No linter is configured.
 
 ## Architecture
 
@@ -53,7 +53,7 @@ Single external dependency: **SwiftTerm** (terminal emulation), managed via Swif
 - Uses `@Observable` macro (not `ObservableObject`) for reactive state
 - Keyboard shortcuts defined in `BetterFinderApp.swift` via `.commands { }` and `.onKeyPress` in views
 - Search uses glob pattern matching (converted to regex), not substring search
-- Network browsing uses `NWBrowser` for Bonjour discovery and `smbutil` CLI for share enumeration; shares are mounted with NetFS
+- Network browsing uses `NWBrowser` for Bonjour discovery (Info.plist must list each service type, and macOS reports missing Local Network access as a `.waiting` state) and `smbutil` CLI for share enumeration; shares are mounted with NetFS
 - File operations go through `FileListViewModel` which coordinates with `ClipboardService`
 - Copy, move, trash and delete run in the background through the window's `FileOperationQueue`, one at a time
 - Drag-and-drop uses custom `DropDelegate` implementations

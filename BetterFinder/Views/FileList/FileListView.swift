@@ -43,8 +43,8 @@ struct FileListView: View {
     var onRequestDelete: (Set<URL>) -> Void = { _ in }
     var onConfirmDelete: () -> Void = {}
     var canPaste: Bool = false
-    var needsFullDiskAccess: Bool = false
-    var onOpenFullDiskAccessSettings: () -> Void = {}
+    var errorAction: ErrorAction? = nil
+    var onErrorAction: () -> Void = {}
     var onCreateFolder: (String) -> Void = { _ in }
     var onCreateFile: (String) -> Void = { _ in }
     var onRename: (URL, String) -> Void = { _, _ in }
@@ -136,14 +136,15 @@ struct FileListView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .overlay {
                             VStack(spacing: 12) {
-                                Image(systemName: needsFullDiskAccess ? "lock.shield" : "exclamationmark.triangle")
+                                Image(systemName: errorIcon)
                                     .font(.largeTitle)
                                     .foregroundStyle(.secondary)
                                 Text(error)
                                     .foregroundStyle(.secondary)
-                                if needsFullDiskAccess {
-                                    Button("Open System Settings") {
-                                        onOpenFullDiskAccessSettings()
+                                    .multilineTextAlignment(.center)
+                                if let errorAction {
+                                    Button(errorAction == .connectToServer ? "Connect to Server…" : "Open System Settings") {
+                                        onErrorAction()
                                     }
                                 }
                             }
@@ -384,6 +385,14 @@ struct FileListView: View {
                 onPaste()
             }
             .keyboardShortcut("v", modifiers: .command)
+        }
+    }
+
+    private var errorIcon: String {
+        switch errorAction {
+        case .allowFullDiskAccess, .allowLocalNetwork: "lock.shield"
+        case .connectToServer: "network"
+        case nil: "exclamationmark.triangle"
         }
     }
 

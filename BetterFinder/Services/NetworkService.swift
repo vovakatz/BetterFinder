@@ -7,65 +7,76 @@ import AppKit
 @Observable
 class NetworkService {
     private(set) var discoveredHosts: [NetworkHost] = []
+    /// Called when servers appear or leave, and when the search stops or starts working.
+    @ObservationIgnored var onDiscoveryChange: (() -> Void)?
+    /// How long to wait for a first server before saying there are none.
+    var discoveryTimeout: Duration { .seconds(3) }
 
-    private var smbBrowser: NWBrowser?
-    private var afpBrowser: NWBrowser?
-    private var isDiscovering = false
+    @ObservationIgnored private var browsers: [NetworkServiceType: NWBrowser] = [:]
+    @ObservationIgnored private var serverNames: [NetworkServiceType: Set<String>] = [:]
+    @ObservationIgnored private var problems: [NetworkServiceType: DiscoveryProblem] = [:]
+
+    deinit {
+        for browser in browsers.values { browser.cancel() }
+    }
 
     // MARK: - Discovery
 
+    var discoveryProblem: DiscoveryProblem? { problems[.smb] ?? problems[.afp] }
+
+    /// Starts a new search, which runs until `stopDiscovery`.
     func startDiscovery() {
-        guard !isDiscovering else { return }
-        isDiscovering = true
-        discoveredHosts = []
-
-        let smbDescriptor = NWBrowser.Descriptor.bonjour(type: "_smb._tcp.", domain: nil)
-        let afpDescriptor = NWBrowser.Descriptor.bonjour(type: "_afpovertcp._tcp.", domain: nil)
-
-        smbBrowser = createBrowser(descriptor: smbDescriptor, serviceType: .smb)
-        afpBrowser = createBrowser(descriptor: afpDescriptor, serviceType: .afp)
-
-        smbBrowser?.start(queue: .main)
-        afpBrowser?.start(queue: .main)
+        stopDiscovery()
+        browse("_smb._tcp", for: .smb)
+        browse("_afpovertcp._tcp", for: .afp)
     }
 
     func stopDiscovery() {
-        smbBrowser?.cancel()
-        afpBrowser?.cancel()
-        smbBrowser = nil
-        afpBrowser = nil
-        isDiscovering = false
+        for browser in browsers.values { browser.cancel() }
+        browsers = [:]
+        serverNames = [:]
+        problems = [:]
+        discoveredHosts = []
     }
 
-    private func createBrowser(descriptor: NWBrowser.Descriptor, serviceType: NetworkServiceType) -> NWBrowser {
-        let params = NWParameters()
-        let browser = NWBrowser(for: descriptor, using: params)
-
-        browser.browseResultsChangedHandler = { [weak self] results, _ in
-            self?.mergeResults(results, serviceType: serviceType)
+    /// Info.plist has to list every service type used here.
+    private func browse(_ bonjourType: String, for type: NetworkServiceType) {
+        let browser = NWBrowser(for: .bonjour(type: bonjourType, domain: nil), using: NWParameters())
+        browsers[type] = browser
+        // A cancelled browser can still have an update on its way.
+        browser.stateUpdateHandler = { [weak self, weak browser] state in
+            guard let self, let browser, self.browsers[type] === browser else { return }
+            self.searchChanged(to: state, for: type)
         }
-        return browser
+        browser.browseResultsChangedHandler = { [weak self, weak browser] results, _ in
+            guard let self, let browser, self.browsers[type] === browser else { return }
+            let names = results.compactMap { result -> String? in
+                guard case let .service(name, _, _, _) = result.endpoint else { return nil }
+                return name
+            }
+            self.serversChanged(to: Set(names), for: type)
+        }
+        browser.start(queue: .main)
     }
 
-    private func mergeResults(_ results: Set<NWBrowser.Result>, serviceType: NetworkServiceType) {
-        for result in results {
-            guard case let .service(name, _, _, _) = result.endpoint else { continue }
+    func searchChanged(to state: NWBrowser.State, for type: NetworkServiceType) {
+        problems[type] = DiscoveryProblem(state)
+        onDiscoveryChange?()
+    }
 
-            let hostname = ServerAddress.host(forServiceName: name)
-            let id = hostname.lowercased()
-
-            if let index = discoveredHosts.firstIndex(where: { $0.id == id }) {
-                discoveredHosts[index].services.insert(serviceType)
-            } else {
-                let host = NetworkHost(
-                    id: id,
-                    name: name,
-                    hostname: hostname,
-                    services: [serviceType]
-                )
-                discoveredHosts.append(host)
+    /// `names` is every server with this type of sharing, not only the new ones.
+    func serversChanged(to names: Set<String>, for type: NetworkServiceType) {
+        serverNames[type] = names
+        var hosts: [String: NetworkHost] = [:]
+        for type in [NetworkServiceType.smb, .afp] {
+            for name in serverNames[type] ?? [] {
+                let hostname = ServerAddress.host(forServiceName: name)
+                let id = hostname.lowercased()
+                hosts[id, default: NetworkHost(id: id, name: name, hostname: hostname, services: [])].services.insert(type)
             }
         }
+        discoveredHosts = Array(hosts.values)
+        onDiscoveryChange?()
     }
 
     // MARK: - Share Enumeration

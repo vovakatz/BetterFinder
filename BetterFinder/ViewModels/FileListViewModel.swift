@@ -6,6 +6,13 @@ enum FileListMode: Equatable {
     case tagQuery(FileTag)
 }
 
+/// What the user can do about a location that can't be shown.
+enum ErrorAction {
+    case allowFullDiskAccess
+    case allowLocalNetwork
+    case connectToServer
+}
+
 struct DisplayItem: Identifiable {
     let fileItem: FileItem
     let depth: Int
@@ -27,7 +34,8 @@ final class FileListViewModel {
     /// Why the current location can't be shown. This replaces the file list, so
     /// failed actions go to `ConflictPrompt.showErrors` instead.
     private(set) var errorMessage: String?
-    var needsFullDiskAccess = false
+    /// Offered as a button under `errorMessage`.
+    private(set) var errorAction: ErrorAction?
     var sortCriteria = SortCriteria()
     var showHiddenFiles = false
     var expandedFolders: Set<URL> = []
@@ -256,6 +264,7 @@ final class FileListViewModel {
     private func show(_ newMode: FileListMode) {
         loadID += 1
         tagQueryService.stop()
+        network.stopLookingForServers()
         stopAllMonitors()
         refreshDebounceTask?.cancel()
 
@@ -265,7 +274,7 @@ final class FileListViewModel {
         childItems.removeAll()
         items = []
         errorMessage = nil
-        needsFullDiskAccess = false
+        errorAction = nil
         isLoading = true
         rebuildDisplayItems()
 
@@ -485,8 +494,12 @@ final class FileListViewModel {
         childItems.removeAll()
         isLoading = true
         errorMessage = nil
-        needsFullDiskAccess = false
+        errorAction = nil
 
+        if isServerList {
+            lookForServers()
+            return
+        }
         if currentURL.scheme == "network" {
             await reloadNetwork(credentials: credentials, id: id)
         } else {
@@ -501,13 +514,6 @@ final class FileListViewModel {
 
     private func reloadNetwork(credentials: NetworkCredentials?, id: Int) async {
         let host = currentURL.host() ?? ""
-        if host.isEmpty {
-            let hosts = await network.hosts()
-            guard id == loadID else { return }
-            items = hosts
-            return
-        }
-
         let result = await network.shares(on: host, credentials: credentials)
         guard id == loadID else { return }
         switch result {
@@ -523,6 +529,51 @@ final class FileListViewModel {
         }
     }
 
+    /// True in the Network list itself, not in a server opened from it.
+    private var isServerList: Bool {
+        currentURL.scheme == "network" && (currentURL.host() ?? "").isEmpty
+    }
+
+    /// Lists servers as they're found, until the pane goes somewhere else.
+    private func lookForServers() {
+        let id = loadID
+        network.lookForServers { [weak self] in self?.showServers() }
+        Task { [weak self, timeout = network.discoveryTimeout] in
+            try? await Task.sleep(for: timeout)
+            guard let self, id == self.loadID else { return }
+            self.isLoading = false
+            self.showServers()
+        }
+    }
+
+    private func showServers() {
+        items = sortCriteria.sort(network.servers)
+        errorMessage = nil
+        errorAction = nil
+        if !items.isEmpty {
+            isLoading = false
+        } else if let problem = network.discoveryProblem {
+            isLoading = false
+            switch problem {
+            case .accessDenied:
+                errorMessage = "BetterFinder needs Local Network access to find servers.\nTurn it on in Privacy & Security > Local Network."
+                errorAction = .allowLocalNetwork
+            case .failed(let message):
+                errorMessage = "The network couldn’t be searched for servers.\n\(message)"
+            }
+        } else if !isLoading {
+            errorMessage = "No servers found"
+            errorAction = .connectToServer
+        }
+        rebuildDisplayItems()
+    }
+
+    /// Called when the user comes back to the app, perhaps from System Settings.
+    func retryIfNetworkDenied() {
+        guard errorAction == .allowLocalNetwork else { return }
+        Task { await reload() }
+    }
+
     private func reloadFileSystem(id: Int) async {
         do {
             let loaded = try await fileSystemService.loadContents(
@@ -536,7 +587,7 @@ final class FileListViewModel {
             guard id == loadID else { return }
             if isTrash, (error as NSError).domain == NSCocoaErrorDomain,
                (error as NSError).code == NSFileReadNoPermissionError {
-                needsFullDiskAccess = true
+                errorAction = .allowFullDiskAccess
                 errorMessage = "BetterFinder needs Full Disk Access to view the Trash."
             } else {
                 errorMessage = error.localizedDescription
@@ -742,8 +793,18 @@ final class FileListViewModel {
         Task { await attemptMount(url) }
     }
 
-    func openFullDiskAccessSettings() {
-        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
+    func performErrorAction() {
+        switch errorAction {
+        case .allowFullDiskAccess: openPrivacySettings("Privacy_AllFiles")
+        case .allowLocalNetwork: openPrivacySettings("Privacy_LocalNetwork")
+        case .connectToServer: showConnectToServer = true
+        case nil: break
+        }
+    }
+
+    /// System Settings shows all of Privacy & Security if it doesn't know the section.
+    private func openPrivacySettings(_ section: String) {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(section)")!)
     }
 
     private func showFailure(_ title: String, _ message: String) {

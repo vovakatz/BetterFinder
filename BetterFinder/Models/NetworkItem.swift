@@ -1,4 +1,5 @@
 import Foundation
+import Network
 
 enum NetworkServiceType: String, Hashable {
     case smb
@@ -37,6 +38,25 @@ struct NetworkHost: Identifiable, Hashable {
 
     var networkURL: URL {
         URL(string: "network://\(hostname)")!
+    }
+}
+
+/// Why the network can't be searched for servers.
+enum DiscoveryProblem: Equatable {
+    /// BetterFinder is off in System Settings under Local Network.
+    case accessDenied
+    case failed(String)
+
+    /// Returns nil if the search is working.
+    init?(_ state: NWBrowser.State) {
+        switch state {
+        case .waiting(.dns(let code)) where Int(code) == kDNSServiceErr_PolicyDenied:
+            self = .accessDenied
+        case .waiting(let error), .failed(let error):
+            self = .failed(error.localizedDescription)
+        default:
+            return nil
+        }
     }
 }
 

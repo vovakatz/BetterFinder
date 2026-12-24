@@ -34,7 +34,7 @@ private func item(_ url: URL) -> FileItem {
              dateModified: nil, kind: "", icon: NSImage(), deferredIconURL: nil)
 }
 
-private func waitUntil(_ condition: () -> Bool) async {
+func waitUntil(_ condition: () -> Bool) async {
     for _ in 0..<200 where !condition() { try? await Task.sleep(for: .milliseconds(5)) }
 }
 

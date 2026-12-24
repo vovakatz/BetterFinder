@@ -308,6 +308,10 @@ struct ContentView: View {
                 activeVM.selectedItems = Set(activeVM.displayItems.map(\.id))
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            fileListVM.retryIfNetworkDenied()
+            secondFileListVM.retryIfNetworkDenied()
+        }
         .onOpenURL { url in
             guard url.isFileURL else { return }
             var isDir: ObjCBool = false
