@@ -4,7 +4,6 @@ import AppKit
 @main
 struct BetterFinderApp: App {
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
-    @FocusedValue(\.activeFileListVM) var activeVM
 
     var body: some Scene {
         WindowGroup("") {
@@ -14,24 +13,27 @@ struct BetterFinderApp: App {
         .commands {
             CommandGroup(after: .newItem) {
                 Button("Connect to Server...") {
-                    NotificationCenter.default.post(name: .connectToServer, object: nil)
+                    MenuCommand.connectToServer.send()
                 }
                 .keyboardShortcut("k", modifiers: .command)
             }
             CommandGroup(after: .pasteboard) {
                 Button("Move to Trash") {
-                    guard let vm = activeVM, !vm.selectedItems.isEmpty else { return }
-                    vm.moveToTrash(vm.selectedItems)
+                    // While typing, the shortcut deletes text instead of files.
+                    if MenuCommand.isTyping {
+                        NSApp.sendAction(#selector(NSResponder.deleteToBeginningOfLine(_:)), to: nil, from: nil)
+                    } else {
+                        MenuCommand.moveToTrash.send()
+                    }
                 }
                 .keyboardShortcut(.delete, modifiers: .command)
             }
             CommandGroup(replacing: .textEditing) {
                 Button("Select All") {
-                    if let firstResponder = NSApp.keyWindow?.firstResponder,
-                       firstResponder is NSTextView {
+                    if MenuCommand.isTyping {
                         NSApp.sendAction(#selector(NSResponder.selectAll(_:)), to: nil, from: nil)
-                    } else if let vm = activeVM {
-                        vm.selectedItems = Set(vm.displayItems.map(\.id))
+                    } else {
+                        MenuCommand.selectAll.send()
                     }
                 }
                 .keyboardShortcut("a", modifiers: .command)
@@ -61,6 +63,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
-extension Notification.Name {
-    static let connectToServer = Notification.Name("connectToServer")
+/// A menu bar command for the active pane of the window in front.
+///
+/// Sent to every window, which checks whether it's in front. A `FocusedValue`
+/// would be simpler, but it's nil when the menu's actions run.
+enum MenuCommand {
+    case connectToServer, moveToTrash, selectAll
+
+    static let notification = Notification.Name("menuCommand")
+
+    func send() {
+        NotificationCenter.default.post(name: Self.notification, object: self)
+    }
+
+    /// True if the keyboard is in a text field, an editor or the terminal.
+    static var isTyping: Bool {
+        NSApp.keyWindow?.firstResponder is NSTextInputClient
+    }
 }

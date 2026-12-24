@@ -1,16 +1,5 @@
 import SwiftUI
 
-struct FocusedFileListVMKey: FocusedValueKey {
-    typealias Value = FileListViewModel
-}
-
-extension FocusedValues {
-    var activeFileListVM: FileListViewModel? {
-        get { self[FocusedFileListVMKey.self] }
-        set { self[FocusedFileListVMKey.self] = newValue }
-    }
-}
-
 struct VerticalDragHandle: View {
     @Binding var width: Double
     let minWidth: CGFloat
@@ -300,7 +289,6 @@ struct ContentView: View {
             secondFileListVM.hostWindow = window
         })
         .environment(clipboardService)
-        .focusedSceneValue(\.activeFileListVM, activeVM)
         .task {
             fileListVM.clipboardService = clipboardService
             secondFileListVM.clipboardService = clipboardService
@@ -308,10 +296,17 @@ struct ContentView: View {
             secondFileListVM.fileOperationQueue = fileOperationQueue
             await fileListVM.reload()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .connectToServer)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: MenuCommand.notification)) { notification in
             // Every window gets this. Only the one in front should respond.
-            guard fileListVM.hostWindow?.isKeyWindow == true else { return }
-            activeVM.showConnectToServer = true
+            guard fileListVM.hostWindow?.isKeyWindow == true, let command = notification.object as? MenuCommand else { return }
+            switch command {
+            case .connectToServer:
+                activeVM.showConnectToServer = true
+            case .moveToTrash:
+                if !activeVM.selectedItems.isEmpty { activeVM.moveToTrash(activeVM.selectedItems) }
+            case .selectAll:
+                activeVM.selectedItems = Set(activeVM.displayItems.map(\.id))
+            }
         }
         .onOpenURL { url in
             guard url.isFileURL else { return }

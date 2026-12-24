@@ -42,7 +42,7 @@ HSplitView
 
 **Widgets** are swappable panels (defined by `WidgetType` enum): Terminal, Preview (QuickLook), Info, Git, Images, Clipboard, System Monitor. Each rendered via `WidgetSlotView`.
 
-**Data flow:** `ContentView` owns layout state. Each pane gets its own `FileListViewModel`. `ClipboardService` is injected via SwiftUI environment. Active pane tracked via `FocusedValue`. Directory changes are monitored in real-time using `DispatchSourceFileSystemObject`.
+**Data flow:** `ContentView` owns layout state. Each pane gets its own `FileListViewModel`. `ClipboardService` is injected via SwiftUI environment. Menu bar commands reach the active pane of the front window through `MenuCommand`. Directory changes are monitored in real-time using `DispatchSourceFileSystemObject`.
 
 ## Dependencies
 

@@ -217,6 +217,16 @@ static void postKey(NSString *name, NSEventModifierFlags flags) {
     NSString *characters = named[name] ? named[name][0] : name;
     unsigned short keyCode = named[name] ? [named[name][1] unsignedShortValue] : 0;
     NSWindow *window = mainWindow();
+    // Menu shortcuts only recognise Delete in an event made from its key code.
+    if ([name isEqual:@"delete"]) {
+        for (NSNumber *down in @[@YES, @NO]) {
+            CGEventRef event = CGEventCreateKeyboardEvent(NULL, keyCode, down.boolValue);
+            CGEventSetFlags(event, (CGEventFlags)flags);
+            [NSApp postEvent:[NSEvent eventWithCGEvent:event] atStart:NO];
+            CFRelease(event);
+        }
+        return;
+    }
     for (NSNumber *type in @[@(NSEventTypeKeyDown), @(NSEventTypeKeyUp)]) {
         [NSApp postEvent:[NSEvent keyEventWithType:type.unsignedIntegerValue location:NSZeroPoint modifierFlags:flags
                                          timestamp:NSProcessInfo.processInfo.systemUptime
