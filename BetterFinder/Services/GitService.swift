@@ -46,7 +46,8 @@ class GitService {
     var hasRemote: Bool = false
     var isPushing = false
     var isCommitting = false
-    var lastError: String?
+    /// Called with a title and git's explanation when a command fails.
+    @ObservationIgnored var onFailure: ((String, String) -> Void)?
     /// True while a repo's contents are loading.
     var isLoading = false
 
@@ -115,27 +116,27 @@ class GitService {
     // Literal, so a file named "*" doesn't match every other file.
 
     func stage(_ entry: GitStatusEntry) async {
-        await write(["--literal-pathspecs", "add", "--", entry.path])
+        await write(["--literal-pathspecs", "add", "--", entry.path], failure: "“\(entry.path)” couldn’t be staged.")
     }
 
     func unstage(_ entry: GitStatusEntry) async {
         // A staged rename is two changes: the new name added, the old one deleted.
         let paths = [entry.path, entry.originalPath].compactMap(\.self)
-        await write(["--literal-pathspecs", "reset", "HEAD", "--"] + paths)
+        await write(["--literal-pathspecs", "reset", "HEAD", "--"] + paths, failure: "“\(entry.path)” couldn’t be unstaged.")
     }
 
     func stageAll() async {
-        await write(["add", "-A"])
+        await write(["add", "-A"], failure: "The changes couldn’t be staged.")
     }
 
     func unstageAll() async {
-        await write(["reset", "HEAD"])
+        await write(["reset", "HEAD"], failure: "The changes couldn’t be unstaged.")
     }
 
     func commit(message: String) async -> Bool {
         isCommitting = true
         defer { isCommitting = false }
-        return await write(["commit", "-m", message])
+        return await write(["commit", "-m", message], failure: "The changes couldn’t be committed.")
     }
 
     func push() async {
@@ -144,13 +145,13 @@ class GitService {
         _ = await lastWrite?.value
         let result = await runGit(["push"], at: root)
         isPushing = false
-        await finishWrite(result)
+        await finishWrite(result, failure: "The commits couldn’t be pushed.")
     }
 
     /// Runs a command that changes the index, after any earlier ones: git
     /// refuses to run two at once.
     @discardableResult
-    private func write(_ arguments: [String]) async -> Bool {
+    private func write(_ arguments: [String], failure: String) async -> Bool {
         guard let root = repoRoot else { return false }
         let previous = lastWrite
         let task = Task {
@@ -159,13 +160,17 @@ class GitService {
         }
         lastWrite = task
         let result = await task.value
-        await finishWrite(result)
+        await finishWrite(result, failure: failure)
         return result.exitCode == 0
     }
 
-    private func finishWrite(_ result: ProcessResult) async {
-        // git explains some failures, such as an empty commit, on stdout.
-        lastError = result.exitCode == 0 ? nil : (result.stderr.isEmpty ? result.stdout : result.stderr)
+    private func finishWrite(_ result: ProcessResult, failure: String) async {
+        if result.exitCode != 0 {
+            // git explains some failures, such as an empty commit, on stdout.
+            let message = (result.stderr.isEmpty ? result.stdout : result.stderr).trimmingCharacters(in: .whitespacesAndNewlines)
+            // A hook can print pages. The reason is usually at the end.
+            onFailure?(failure, message.count > 1000 ? "…" + message.suffix(1000) : message)
+        }
         // The user may have changed folders meanwhile, so refresh the current one.
         if let directory { await refresh(for: directory) }
     }

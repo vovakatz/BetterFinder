@@ -109,11 +109,13 @@ func runGitTests() async {
         }
         check(git.stagedEntries.count == 12 && git.unstagedEntries.isEmpty, "writes: all staged")
 
+        var failures: [String] = []
+        git.onFailure = { title, message in if !message.isEmpty { failures.append(title) } }
         let committed = await git.commit(message: "add files")
         check(committed && git.statusEntries.isEmpty, "commit: done")
         check(git.recentCommits.first?.message == "add files", "commit: in the log")
         let again = await git.commit(message: "nothing")
-        check(!again && git.lastError?.isEmpty == false && !git.isCommitting, "empty commit: reported")
+        check(!again && failures == ["The changes couldn’t be committed."] && !git.isCommitting, "empty commit: reported")
     }
 
     await test("git results for a folder already left") { box in
@@ -146,6 +148,15 @@ func runGitTests() async {
         await git.refresh(for: repo)
         check(git.hasRemote && git.aheadCount == 1, "push: one ahead")
         await git.push()
-        check(git.aheadCount == 0 && !git.isPushing && git.lastError == nil, "push: sent")
+        check(git.aheadCount == 0 && !git.isPushing, "push: sent")
+
+        var failures: [(title: String, message: String)] = []
+        git.onFailure = { failures.append(($0, $1)) }
+        _ = await sh("echo c > c && git add . && git commit -q -m three && printf '#!/bin/sh\\nseq 5000\\necho tests failed\\nexit 1\\n' > .git/hooks/pre-push && chmod +x .git/hooks/pre-push", in: repo)
+        await git.refresh(for: repo)
+        await git.push()
+        check(failures.count == 1 && failures.first?.title == "The commits couldn’t be pushed.", "failed push: reported once")
+        check(git.aheadCount == 1 && !git.isPushing, "failed push: still ahead")
+        check((failures.first?.message.count ?? 0) <= 1001, "failed push: message kept short")
     }
 }

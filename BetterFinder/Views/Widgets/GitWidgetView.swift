@@ -32,6 +32,13 @@ struct GitWidgetView: View {
                 repoContentView
             }
         }
+        .background(WindowReader { [gitService] window in
+            // Keeps the last window, since a push can outlast the panel.
+            guard let window else { return }
+            gitService.onFailure = { [weak window] title, message in
+                ConflictPrompt.showErrors([message], title: title, in: window)
+            }
+        })
         .task(id: currentDirectory) {
             await gitService.refresh(for: currentDirectory)
         }
