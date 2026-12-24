@@ -23,7 +23,9 @@ final class FileListViewModel {
     private(set) var navigationState: NavigationState
     private(set) var items: [FileItem] = []
     private(set) var isLoading = false
-    var errorMessage: String?
+    /// Why the current location can't be shown. This replaces the file list, so
+    /// failed actions go to `ConflictPrompt.showErrors` instead.
+    private(set) var errorMessage: String?
     var needsFullDiskAccess = false
     var sortCriteria = SortCriteria()
     var showHiddenFiles = false
@@ -94,6 +96,9 @@ final class FileListViewModel {
     private var permissionErrorURL: URL?
     private var remainingTrashItems: [URL] = []
     private var isPermissionDeletePermanent = false
+    /// Errors from the current trash or delete, held while it stops to ask about
+    /// permissions and shown together at the end.
+    private var deleteErrors: [String] = []
 
     // Move (drop) state
     var showMoveConfirmation = false
@@ -441,11 +446,9 @@ final class FileListViewModel {
     @discardableResult
     func emptyTrash() -> Bool {
         guard let trashURL = Self.trashURL else {
-            errorMessage = "Trash is unavailable."
+            showFailure("The Trash couldn’t be emptied.", "Trash is unavailable.")
             return false
         }
-
-        errorMessage = nil
 
         do {
             let trashItems = try FileManager.default.contentsOfDirectory(
@@ -460,7 +463,7 @@ final class FileListViewModel {
 
             return true
         } catch {
-            errorMessage = "Couldn't empty Trash: \(error.localizedDescription)"
+            showFailure("The Trash couldn’t be emptied.", error.localizedDescription)
             return false
         }
     }
@@ -736,7 +739,7 @@ final class FileListViewModel {
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed),
               url.scheme == "smb" || url.scheme == "afp" else {
-            errorMessage = "Invalid server URL. Use smb:// or afp:// format."
+            showFailure("The server address isn’t valid.", "Use smb:// or afp:// format.")
             return
         }
         // Save to recent servers
@@ -753,6 +756,10 @@ final class FileListViewModel {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles")!)
     }
 
+    private func showFailure(_ title: String, _ message: String) {
+        ConflictPrompt.showErrors([message], title: title, in: hostWindow)
+    }
+
     // MARK: - Rename
 
     func renameItem(at url: URL, to newName: String) {
@@ -761,7 +768,8 @@ final class FileListViewModel {
         do {
             try FileManager.default.moveItem(at: url, to: newURL)
         } catch {
-            errorMessage = error.localizedDescription
+            showFailure("“\(url.lastPathComponent)” couldn’t be renamed.", error.localizedDescription)
+            return
         }
         Task { await reload() }
     }
@@ -773,7 +781,8 @@ final class FileListViewModel {
         do {
             try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: false)
         } catch {
-            errorMessage = error.localizedDescription
+            showFailure("The folder couldn’t be created.", error.localizedDescription)
+            return
         }
         Task { await reload() }
     }
@@ -783,8 +792,7 @@ final class FileListViewModel {
         do {
             try FileOperationService().createEmptyFile(at: fileURL)
         } catch {
-            // `reload` clears `errorMessage`, so that would never be seen.
-            ConflictPrompt.showErrors([error.localizedDescription], in: hostWindow)
+            showFailure("The file couldn’t be created.", error.localizedDescription)
             return
         }
         Task { await reload() }
@@ -826,10 +834,10 @@ final class FileListViewModel {
                     showPermissionError = true
                     return
                 }
-                errorMessage = error.localizedDescription
+                deleteErrors.append(error.localizedDescription)
             }
         }
-        Task { await reload() }
+        finishDelete()
     }
 
     func requestDelete(_ urls: Set<URL>) {
@@ -854,8 +862,16 @@ final class FileListViewModel {
                     showPermissionError = true
                     return
                 }
-                errorMessage = error.localizedDescription
+                deleteErrors.append(error.localizedDescription)
             }
+        }
+        finishDelete()
+    }
+
+    private func finishDelete() {
+        if !deleteErrors.isEmpty {
+            ConflictPrompt.showErrors(deleteErrors, in: hostWindow)
+            deleteErrors = []
         }
         Task { await reload() }
     }
@@ -875,7 +891,7 @@ final class FileListViewModel {
                 moveToTrash(Set(remaining))
             }
         } else {
-            Task { await reload() }
+            finishDelete()
         }
     }
 
@@ -883,7 +899,7 @@ final class FileListViewModel {
         showPermissionError = false
         permissionErrorURL = nil
         remainingTrashItems = []
-        Task { await reload() }
+        finishDelete()
     }
 
     func authenticatePermissionItem() {
@@ -912,7 +928,8 @@ final class FileListViewModel {
         if let errorInfo = errorInfo {
             let errorNumber = errorInfo[NSAppleScript.errorNumber] as? Int
             if errorNumber != -128 { // -128 = user cancelled
-                errorMessage = errorInfo[NSAppleScript.errorMessage] as? String
+                deleteErrors.append(errorInfo[NSAppleScript.errorMessage] as? String
+                    ?? "“\(url.lastPathComponent)” couldn’t be deleted.")
             }
         } else {
             selectedItems.remove(url)
@@ -931,7 +948,7 @@ final class FileListViewModel {
                 moveToTrash(Set(remaining))
             }
         } else {
-            Task { await reload() }
+            finishDelete()
         }
     }
 
@@ -1014,7 +1031,7 @@ final class FileListViewModel {
                     if process.terminationStatus != 0 {
                         let errorData = errorPipe.fileHandleForReading.readDataToEndOfFile()
                         let msg = String(data: errorData, encoding: .utf8) ?? "Unknown error"
-                        await MainActor.run { self.errorMessage = "Compress failed: \(msg)" }
+                        await MainActor.run { self.showFailure("The items couldn’t be compressed.", msg) }
                     }
                 } else {
                     // Multiple items: use /usr/bin/zip from the current directory
@@ -1035,12 +1052,12 @@ final class FileListViewModel {
                     if process.terminationStatus != 0 {
                         let errorData = errorPipe.fileHandleForReading.readDataToEndOfFile()
                         let msg = String(data: errorData, encoding: .utf8) ?? "Unknown error"
-                        await MainActor.run { self.errorMessage = "Compress failed: \(msg)" }
+                        await MainActor.run { self.showFailure("The items couldn’t be compressed.", msg) }
                     }
                 }
             } catch {
                 await MainActor.run {
-                    self.errorMessage = "Compress failed: \(error.localizedDescription)"
+                    self.showFailure("The items couldn’t be compressed.", error.localizedDescription)
                 }
             }
 
@@ -1149,7 +1166,6 @@ final class FileListViewModel {
         cutEntry: ClipboardEntry?
     ) {
         guard let fileOperationQueue else { return }
-        errorMessage = nil
 
         fileOperationQueue.enqueue(
             items: items,
@@ -1167,16 +1183,10 @@ final class FileListViewModel {
                 }
             }
 
-            if let firstError = result.errors.first, result.errors.count == 1, result.completedSources.isEmpty {
-                self.errorMessage = firstError
-            } else if !result.errors.isEmpty {
-                // `errorMessage` would replace the file list, which is still valid.
+            if !result.errors.isEmpty {
                 ConflictPrompt.showErrors(result.errors, in: self.hostWindow)
             }
-
-            if !result.completedSources.isEmpty || self.errorMessage == nil {
-                Task { await self.reload() }
-            }
+            Task { await self.reload() }
         }
     }
 
@@ -1244,18 +1254,18 @@ final class FileListViewModel {
     }
 
     /// Toggles a tag across the given URLs and refreshes the affected
-    /// `items` rows in place. On error, surfaces the message via
-    /// `errorMessage` and still refreshes the URLs that did succeed.
+    /// `items` rows in place. On error, shows an alert and still refreshes
+    /// the URLs that did succeed.
     @MainActor
     func toggleTagOnSelection(_ tag: FileTag, on urls: Set<URL>) async {
         do {
             try TagService.shared.toggle(tag, on: Array(urls))
             await refreshTags(for: urls)
         } catch let error as TagWriteError {
-            errorMessage = error.localizedDescription
+            showFailure("The tags couldn’t be changed.", error.localizedDescription)
             await refreshTags(for: Set(error.successes))
         } catch {
-            errorMessage = error.localizedDescription
+            showFailure("The tags couldn’t be changed.", error.localizedDescription)
         }
     }
 }

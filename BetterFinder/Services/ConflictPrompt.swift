@@ -1,6 +1,6 @@
 import AppKit
 
-/// The alerts shown for name conflicts and for transfers that partly failed.
+/// The alerts shown for name conflicts and for file actions that failed.
 @MainActor
 enum ConflictPrompt {
     /// Returns nil if the user cancels.
@@ -48,12 +48,12 @@ enum ConflictPrompt {
         return ConflictAnswer(choice: choice, applyToAll: alert.suppressionButton?.state == .on)
     }
 
-    static func showErrors(_ errors: [String], in window: NSWindow?) {
+    static func showErrors(_ errors: [String], title: String? = nil, in window: NSWindow?) {
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = errors.count == 1
+        alert.messageText = title ?? (errors.count == 1
             ? "There was a problem with 1 item."
-            : "There were problems with \(errors.count) items."
+            : "There were problems with \(errors.count) items.")
         let shown = 5
         var lines = Array(errors.prefix(shown))
         if errors.count > shown { lines.append("…and \(errors.count - shown) more.") }
