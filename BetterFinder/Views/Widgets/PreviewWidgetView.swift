@@ -7,7 +7,8 @@ import WebKit
 
 private enum PreviewContent: @unchecked Sendable {
     case none
-    case text(String)
+    /// The text itself is in `editedFile`.
+    case text
     case image(NSImage)
     case svg(URL)
     case pdf(PDFDocument)
@@ -18,8 +19,9 @@ struct PreviewWidgetView: View {
     let selectedURLs: Set<URL>
     @Binding var widgetType: WidgetType
     @State private var content: PreviewContent = .none
-    @State private var editableText = ""
-    @State private var originalText = ""
+    @State private var editedFile: EditedFile?
+    @State private var window = WindowReference()
+    @State private var isAskingAboutDisk = false
     @State private var textLanguage: SyntaxLanguage?
     @State private var fileModDate: Date?
     @State private var pollTask: Task<Void, Never>?
@@ -29,11 +31,6 @@ struct PreviewWidgetView: View {
     @State private var currentImageURL: URL?
     @State private var zoomScale: CGFloat = 1.0
     @State private var steadyZoomScale: CGFloat = 1.0
-
-    private var isTextContent: Bool {
-        if case .text = content { return true }
-        return false
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -58,7 +55,13 @@ struct PreviewWidgetView: View {
                     case .none:
                         Color.clear
                     case .text:
-                        SyntaxHighlightingTextView(text: $editableText, language: textLanguage)
+                        if let editedFile {
+                            @Bindable var file = editedFile
+                            // A new view for each file, so Undo can't bring back
+                            // text from the previous one.
+                            SyntaxHighlightingTextView(text: $file.text, language: textLanguage)
+                                .id(ObjectIdentifier(file))
+                        }
                     case .image(let nsImage):
                         ZoomableImageView(
                             nsImage: nsImage,
@@ -98,18 +101,34 @@ struct PreviewWidgetView: View {
             }
         }
         .frame(maxHeight: .infinity)
+        .background(WindowReader { newWindow in
+            // Kept when the panel closes, to ask about unsaved edits there.
+            if let newWindow { window.value = newWindow }
+        })
         .onAppear { loadPreviewAsync(); startPolling() }
-        .onDisappear { pollTask?.cancel(); loadTask?.cancel() }
-        .onChange(of: selectedURLs) { _, _ in loadPreviewAsync(); startPolling() }
+        .onDisappear {
+            pollTask?.cancel()
+            loadTask?.cancel()
+            leaveEditedFile()
+        }
+        .onChange(of: selectedURLs) { _, newURLs in
+            if let editedFile, editedFile.hasChanges, newURLs != [editedFile.url] { leaveEditedFile() }
+            loadPreviewAsync()
+            startPolling()
+        }
         .onChange(of: fileModDate) { _, _ in loadPreviewAsync() }
+    }
+
+    private final class WindowReference {
+        weak var value: NSWindow?
     }
 
     private var previewHeader: some View {
         WidgetHeaderView(widgetType: $widgetType) {
-            if isTextContent {
-                let hasChanges = editableText != originalText
+            if let editedFile {
+                let hasChanges = editedFile.hasChanges
                 Button {
-                    saveFile()
+                    save(editedFile)
                 } label: {
                     Text("Save")
                         .font(.system(size: 10, weight: .semibold))
@@ -125,23 +144,54 @@ struct PreviewWidgetView: View {
         }
     }
 
-    private func saveFile() {
-        guard let url = selectedURLs.first else { return }
-        do {
-            try editableText.write(to: url, atomically: true, encoding: .utf8)
-            originalText = editableText
-        } catch {
-            // silently fail
+    private func save(_ file: EditedFile) {
+        Task {
+            if file.isChangedOnDisk, await !resolveChangeOnDisk(of: file) { return }
+            do {
+                try file.save()
+            } catch {
+                ConflictPrompt.showErrors(
+                    [error.localizedDescription],
+                    title: "“\(file.name)” couldn’t be saved.",
+                    in: window.value
+                )
+            }
         }
+    }
+
+    /// Returns false if the user chose the version on disk.
+    private func resolveChangeOnDisk(of file: EditedFile) async -> Bool {
+        isAskingAboutDisk = true
+        defer { isAskingAboutDisk = false }
+        if await EditPrompt.keepEdits(to: file, in: window.value) {
+            file.acceptChangeOnDisk()
+            return true
+        }
+        if editedFile === file {
+            editedFile = nil
+            content = .none
+            loadPreviewAsync()
+        }
+        return false
+    }
+
+    /// Takes the file out of the editor. If it has unsaved edits, it lives on
+    /// until the user has decided about them.
+    private func leaveEditedFile() {
+        guard let file = editedFile else { return }
+        editedFile = nil
+        content = .none
+        guard file.hasChanges else { return }
+        let window = window.value
+        Task { await EditPrompt.saveBeforeLeaving(file, in: window) }
     }
 
     private func loadPreviewAsync() {
         loadTask?.cancel()
 
         guard selectedURLs.count == 1, let url = selectedURLs.first else {
+            leaveEditedFile()
             content = .none
-            editableText = ""
-            originalText = ""
             textLanguage = nil
             currentImageURL = nil
             loadedMaxDimension = 0
@@ -160,9 +210,14 @@ struct PreviewWidgetView: View {
         loadTask = Task {
             let result = await loadPreviewContent(url: url, maxDimension: maxDimension)
             guard !Task.isCancelled else { return }
+            if let editedFile, editedFile.hasChanges {
+                // Typed while this loaded. For the same file, polling will
+                // notice that it changed on disk, and ask.
+                if editedFile.url == url { return }
+                leaveEditedFile()
+            }
             content = result.content
-            editableText = result.editableText
-            originalText = result.originalText
+            editedFile = result.text.map { EditedFile(url: url, text: $0, date: result.date) }
             textLanguage = result.textLanguage
             currentImageURL = result.isImage ? url : nil
             loadedMaxDimension = result.isImage ? result.loadedDimension : 0
@@ -184,16 +239,16 @@ struct PreviewWidgetView: View {
 
     private struct PreviewResult: Sendable {
         let content: PreviewContent
-        let editableText: String
-        let originalText: String
+        let text: String?
+        let date: Date?
         let textLanguage: SyntaxLanguage?
         let isImage: Bool
         let loadedDimension: CGFloat
 
-        nonisolated init(content: PreviewContent, editableText: String = "", originalText: String = "", textLanguage: SyntaxLanguage? = nil, isImage: Bool = false, loadedDimension: CGFloat = 0) {
+        nonisolated init(content: PreviewContent, text: String? = nil, date: Date? = nil, textLanguage: SyntaxLanguage? = nil, isImage: Bool = false, loadedDimension: CGFloat = 0) {
             self.content = content
-            self.editableText = editableText
-            self.originalText = originalText
+            self.text = text
+            self.date = date
             self.textLanguage = textLanguage
             self.isImage = isImage
             self.loadedDimension = loadedDimension
@@ -284,11 +339,12 @@ struct PreviewWidgetView: View {
                 let sizeStr = ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)
                 return PreviewResult(content: .unsupported("File too large to edit (\(sizeStr))"))
             } else {
+                let date = EditedFile.modificationDate(of: url)
                 let text = try String(contentsOf: url, encoding: .utf8)
                 return PreviewResult(
-                    content: .text(text),
-                    editableText: text,
-                    originalText: text,
+                    content: .text,
+                    text: text,
+                    date: date,
                     textLanguage: SyntaxLanguage.detect(url: url, utType: utType)
                 )
             }
@@ -303,21 +359,25 @@ struct PreviewWidgetView: View {
             pollTask = nil
             return
         }
-        fileModDate = modificationDate(of: url)
+        fileModDate = EditedFile.modificationDate(of: url)
         pollTask = Task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
                 guard !Task.isCancelled else { return }
-                let newDate = modificationDate(of: url)
+                let newDate = EditedFile.modificationDate(of: url)
+                if let file = editedFile, file.url == url {
+                    if file.hasChanges {
+                        if file.isChangedOnDisk, !isAskingAboutDisk { _ = await resolveChangeOnDisk(of: file) }
+                        continue
+                    }
+                    // Reloading after our own save would lose the cursor's place.
+                    if newDate != nil, !file.isChangedOnDisk { continue }
+                }
                 if newDate != fileModDate {
                     fileModDate = newDate
                 }
             }
         }
-    }
-
-    private func modificationDate(of url: URL) -> Date? {
-        try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
     }
 }
 
