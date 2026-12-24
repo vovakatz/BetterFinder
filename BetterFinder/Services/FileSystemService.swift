@@ -13,7 +13,7 @@ struct FileSystemService {
         .tagNamesKey,
     ]
 
-    private struct LoadedFileMetadata: Sendable {
+    private nonisolated struct LoadedFileMetadata: SortableFile, Sendable {
         let url: URL
         let name: String
         let isDirectory: Bool
@@ -92,31 +92,6 @@ struct FileSystemService {
             )
         }
 
-        return sortItems(items, by: criteria)
-    }
-
-    private nonisolated func sortItems(_ items: [LoadedFileMetadata], by criteria: SortCriteria) -> [LoadedFileMetadata] {
-        let sorted = items.sorted { a, b in
-            if a.isDirectory != b.isDirectory {
-                return a.isDirectory
-            }
-
-            let result: Bool
-            switch criteria.field {
-            case .name:
-                result = a.name.localizedStandardCompare(b.name) == .orderedAscending
-            case .dateModified:
-                let dateA = a.dateModified ?? .distantPast
-                let dateB = b.dateModified ?? .distantPast
-                result = dateA < dateB
-            case .size:
-                result = a.fileSize < b.fileSize
-            case .kind:
-                result = a.kind.localizedStandardCompare(b.kind) == .orderedAscending
-            }
-
-            return criteria.ascending ? result : !result
-        }
-        return sorted
+        return criteria.sort(items)
     }
 }

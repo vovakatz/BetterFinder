@@ -16,7 +16,7 @@ struct DisplayItem: Identifiable {
 final class FileListViewModel {
     private let fileSystemService = FileSystemService()
     let network: NetworkSession
-    private let tagQueryService = TagQueryService()
+    let tagQueryService = TagQueryService()
     private let xattrObserver = TagFSEventsObserver()
 
     /// Changed only by `show`.
@@ -292,7 +292,7 @@ final class FileListViewModel {
     private func startTagQuery(_ tag: FileTag) {
         tagQueryService.onUpdate = { [weak self] newItems in
             guard let self else { return }
-            self.items = newItems
+            self.items = self.sortCriteria.sort(newItems)
             self.rebuildDisplayItems()
             self.isLoading = false
         }
@@ -472,7 +472,7 @@ final class FileListViewModel {
         if isTagView {
             // The query keeps itself current, but it can take a while to notice
             // that a file is gone.
-            items.removeAll { !$0.url.itemExists }
+            items = sortCriteria.sort(items.filter { $0.url.itemExists })
             rebuildDisplayItems()
             return
         }

@@ -176,6 +176,27 @@ func runNavigationTests() async {
         check(selected() == ["keep"] && pane.selectionCount == 1, "disappear: deleted by another program")
     }
 
+    await test("sorting") { box in
+        try box.file("list/b.txt", "1"); try box.file("list/a10.md", "333"); try box.file("list/a2.txt", "22"); try box.folder("list/zfolder")
+        let pane = await open(box.url("list"))
+        @MainActor func shown() -> [String] { pane.displayItems.map(\.fileItem.name) }
+        check(shown() == ["zfolder", "a2.txt", "a10.md", "b.txt"], "sort: by name, folders first \(shown())")
+        let found = Array(pane.displayItems.map(\.fileItem).reversed())
+
+        pane.openTagQuery(tag)
+        await waitUntilLoaded(pane)
+        // Stands in for Spotlight, which reports results in any order.
+        pane.tagQueryService.onUpdate?(found)
+        check(shown() == ["zfolder", "a2.txt", "a10.md", "b.txt"], "sort: tag results arrive sorted \(shown())")
+        @MainActor func click(_ field: SortField) async { pane.toggleSort(by: field); try? await Task.sleep(for: .milliseconds(30)) }
+        await click(.size)
+        check(shown() == ["zfolder", "b.txt", "a2.txt", "a10.md"], "sort: tag view by size \(shown())")
+        await click(.size)
+        check(shown() == ["zfolder", "a10.md", "a2.txt", "b.txt"], "sort: tag view by size, reversed \(shown())")
+        pane.tagQueryService.onUpdate?(found)
+        check(shown() == ["zfolder", "a10.md", "a2.txt", "b.txt"], "sort: kept when results update")
+    }
+
     await test("history") { box in
         let a = box.url("a"), b = box.url("b"), c = box.url("c")
         var state = NavigationState(url: a)

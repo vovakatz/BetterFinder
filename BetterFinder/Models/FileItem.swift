@@ -1,7 +1,7 @@
 import Foundation
 import AppKit
 
-struct FileItem: Identifiable {
+nonisolated struct FileItem: Identifiable, SortableFile {
     let id: URL
     let name: String
     let isDirectory: Bool
