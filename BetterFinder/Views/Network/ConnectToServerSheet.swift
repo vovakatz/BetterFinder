@@ -7,9 +7,7 @@ struct ConnectToServerSheet: View {
     @State private var serverAddress = "smb://"
     @FocusState private var isFocused: Bool
 
-    private var recentServers: [String] {
-        UserDefaults.standard.stringArray(forKey: "recentServers") ?? []
-    }
+    private let recentServers = RecentServers.all
 
     var body: some View {
         VStack(spacing: 16) {

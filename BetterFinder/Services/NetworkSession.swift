@@ -81,10 +81,7 @@ final class NetworkSession {
     static func serverURL(from address: String) -> URL? {
         let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed), url.scheme == "smb" || url.scheme == "afp" else { return nil }
-        var recents = UserDefaults.standard.stringArray(forKey: "recentServers") ?? []
-        recents.removeAll { $0 == trimmed }
-        recents.insert(trimmed, at: 0)
-        UserDefaults.standard.set(Array(recents.prefix(10)), forKey: "recentServers")
+        RecentServers.add(trimmed)
         return url
     }
 }

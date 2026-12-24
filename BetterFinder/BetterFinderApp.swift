@@ -45,6 +45,10 @@ struct BetterFinderApp: App {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        RecentServers.removeStoredPasswords()
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // Already asking about a file, so let the user answer that first.
         if EditPrompt.isAsking {

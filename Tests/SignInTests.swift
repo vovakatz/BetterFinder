@@ -145,4 +145,22 @@ func runSignInTests() async {
         await waitUntil { pane.currentURL == box.root }
         check(network.attempts == ["\(hostB) pw-b"], "cancelled prompt: password goes to the right server")
     }
+
+    await test("recent servers") { _ in
+        // The test binary has its own preferences, so this isn't the app's list.
+        let defaults = UserDefaults.standard, key = RecentServers.key
+        defer { defaults.removeObject(forKey: key) }
+        defaults.set(["smb://nas/a", "smb://me:s%40cret@nas/docs", "smb://me@nas/docs"], forKey: key)
+        RecentServers.removeStoredPasswords()
+        check(RecentServers.all == ["smb://nas/a", "smb://me@nas/docs"], "recents: stored passwords removed \(RecentServers.all)")
+
+        let url = NetworkSession.serverURL(from: " smb://bob:pw@nas/music ")
+        check(url?.password() == "pw", "recents: password still used to connect")
+        check(RecentServers.all.first == "smb://bob@nas/music" && !RecentServers.all.joined().contains("pw"), "recents: added without it")
+        _ = NetworkSession.serverURL(from: "smb://bob:other@nas/music")
+        check(RecentServers.all.count == 3, "recents: listed once")
+        check(NetworkSession.serverURL(from: "http://nas") == nil && RecentServers.all.count == 3, "recents: bad address not added")
+        for i in 0..<12 { RecentServers.add("smb://nas/\(i)") }
+        check(RecentServers.all.count == 10 && RecentServers.all.first == "smb://nas/11", "recents: newest ten kept")
+    }
 }
