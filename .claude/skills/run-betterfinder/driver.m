@@ -536,6 +536,11 @@ static void runStep(NSString *line) {
                 if (window.contentView && window.frame.size.width > 300 && ++seen == index) targetWindow = window;
                 continue;
             }
+            // Sheets have no title, so "sheet" names the open one.
+            if ([rest isEqual:@"sheet"]) {
+                if (window.isSheet) targetWindow = window;
+                continue;
+            }
             // Popovers have no title, so "popover" names the open one.
             BOOL isPopover = [NSStringFromClass(window.class) containsString:@"Popover"];
             if ([rest isEqual:@"popover"] ? isPopover : [window.title isEqual:rest]) targetWindow = window;
