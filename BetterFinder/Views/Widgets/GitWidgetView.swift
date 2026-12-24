@@ -138,7 +138,7 @@ struct GitWidgetView: View {
                 .foregroundStyle(colorForStatus(entry.status))
                 .frame(width: 14, alignment: .center)
 
-            Text(entry.path)
+            Text(entry.originalPath.map { "\($0) → \(entry.path)" } ?? entry.path)
                 .font(.system(size: 11, design: .monospaced))
                 .lineLimit(1)
                 .truncationMode(.middle)
@@ -148,9 +148,9 @@ struct GitWidgetView: View {
             Button {
                 Task {
                     if entry.isStaged {
-                        await gitService.unstageFile(path: entry.path)
+                        await gitService.unstage(entry)
                     } else {
-                        await gitService.stageFile(path: entry.path)
+                        await gitService.stage(entry)
                     }
                 }
             } label: {

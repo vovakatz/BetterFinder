@@ -15,6 +15,13 @@ private func makeRepo(_ box: Sandbox, _ name: String) async throws -> URL {
     return url
 }
 
+private func stage(_ path: String, _ git: GitService) async {
+    guard let entry = git.unstagedEntries.first(where: { $0.path == path }) else {
+        return check(false, "stage \(path): not listed")
+    }
+    await git.stage(entry)
+}
+
 func runGitTests() async {
     await test("process runner") { box in
         // Each stream is far more than a pipe holds.
@@ -37,13 +44,48 @@ func runGitTests() async {
         check(git.currentBranch == "main" && git.recentCommits.count == 1 && !git.isLoading, "big status: rest loaded")
     }
 
+    await test("git status names and states") { box in
+        let repo = try await makeRepo(box, "names")
+        _ = await sh("echo a > alpha.txt; echo b > beta.txt; git add . && git commit -q -m files && echo x >> alpha.txt && echo x >> beta.txt", in: repo)
+        let git = GitService()
+        await git.refresh(for: repo)
+        check(git.unstagedEntries.map(\.path) == ["alpha.txt", "beta.txt"], "status: first name whole")
+        check(git.stagedEntries.isEmpty, "status: unstaged change not listed as staged")
+
+        await stage("alpha.txt", git)
+        check(git.stagedEntries.map(\.path) == ["alpha.txt"], "status: staged change listed as staged")
+    }
+
+    await test("git status unusual names") { box in
+        let repo = try await makeRepo(box, "odd")
+        let names = ["caf\u{e9} \"q\".txt", "a -> b.txt", " lead", "trail ", "new\nline", "glob*"].sorted()
+        for name in names + ["globber"] { try box.file("odd/" + name) }
+        let git = GitService()
+        await git.refresh(for: repo)
+        check(git.unstagedEntries.map(\.path).sorted() == (names + ["globber"]).sorted(), "odd names: read as they are")
+        for name in names { await stage(name, git) }
+        check(git.stagedEntries.map(\.path).sorted() == names, "odd names: staged")
+        check(git.unstagedEntries.map(\.path) == ["globber"], "odd names: glob* isn't a pattern")
+    }
+
+    await test("git status rename") { box in
+        let repo = try await makeRepo(box, "rename")
+        _ = await sh("git mv first.txt moved.txt && echo z > zed.txt", in: repo)
+        let git = GitService()
+        await git.refresh(for: repo)
+        check(git.stagedEntries.map(\.path) == ["moved.txt"] && git.stagedEntries.first?.status == .renamed, "rename: one entry, new name")
+        check(git.unstagedEntries.map(\.path) == ["zed.txt"], "rename: next entry unaffected")
+        if let entry = git.stagedEntries.first { await git.unstage(entry) }
+        check(git.stagedEntries.isEmpty, "rename: unstaged completely")
+    }
+
     await test("git writes at the same time") { box in
         let repo = try await makeRepo(box, "writes")
         for i in 0..<12 { try box.file("writes/new\(i)") }
         let git = GitService()
         await git.refresh(for: repo)
         await withTaskGroup(of: Void.self) { group in
-            for i in 0..<12 { group.addTask { await git.stageFile(path: "new\(i)") } }
+            for i in 0..<12 { group.addTask { await stage("new\(i)", git) } }
         }
         check(git.stagedEntries.count == 12 && git.unstagedEntries.isEmpty, "writes: all staged")
 

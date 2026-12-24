@@ -11,6 +11,8 @@ enum GitFileStatus: String {
 
 struct GitStatusEntry: Identifiable {
     let path: String
+    /// The old name of a renamed file.
+    var originalPath: String?
     let status: GitFileStatus
     let isStaged: Bool
 
@@ -110,12 +112,16 @@ class GitService {
 
     // MARK: - Write Operations
 
-    func stageFile(path: String) async {
-        await write(["add", "--", path])
+    // Literal, so a file named "*" doesn't match every other file.
+
+    func stage(_ entry: GitStatusEntry) async {
+        await write(["--literal-pathspecs", "add", "--", entry.path])
     }
 
-    func unstageFile(path: String) async {
-        await write(["reset", "HEAD", "--", path])
+    func unstage(_ entry: GitStatusEntry) async {
+        // A staged rename is two changes: the new name added, the old one deleted.
+        let paths = [entry.path, entry.originalPath].compactMap(\.self)
+        await write(["--literal-pathspecs", "reset", "HEAD", "--"] + paths)
     }
 
     func stageAll() async {
@@ -193,19 +199,31 @@ class GitService {
 
     private func loadStatus(at root: URL) async -> [GitStatusEntry] {
         // Without the lock, a refresh can't make a stage or commit fail.
-        let (output, exitCode) = await gitOutput(["--no-optional-locks", "status", "--porcelain=v1"], at: root)
-        guard exitCode == 0 else { return [] }
+        let result = await runGit(["--no-optional-locks", "status", "--porcelain=v1", "-z"], at: root)
+        guard result.exitCode == 0 else { return [] }
 
+        // Each entry is "XY path", where X or Y can be a space, so don't trim.
+        // With -z, names are unquoted and entries end in a null character.
         var entries: [GitStatusEntry] = []
-        for line in output.components(separatedBy: "\n") where line.count >= 4 {
-            let indexStatus = line[line.index(line.startIndex, offsetBy: 0)]
-            let workTreeStatus = line[line.index(line.startIndex, offsetBy: 1)]
-            let path = String(line[line.index(line.startIndex, offsetBy: 3)...])
+        var fields = result.stdout.split(separator: "\0").makeIterator()
+        while let field = fields.next() {
+            guard field.count >= 4 else { continue }
+            let indexStatus = field[field.startIndex]
+            let workTreeStatus = field[field.index(after: field.startIndex)]
+            let path = String(field.dropFirst(3))
+            // A rename or copy is followed by the old name.
+            let hasOriginal = [indexStatus, workTreeStatus].contains { $0 == "R" || $0 == "C" }
+            let originalPath = hasOriginal ? fields.next().map(String.init) : nil
 
             // Staged entry
             if indexStatus != " " && indexStatus != "?" {
                 if let status = mapStatus(indexStatus) {
-                    entries.append(GitStatusEntry(path: path, status: status, isStaged: true))
+                    entries.append(GitStatusEntry(
+                        path: path,
+                        originalPath: indexStatus == "R" ? originalPath : nil,
+                        status: status,
+                        isStaged: true
+                    ))
                 }
             }
 
@@ -214,7 +232,12 @@ class GitService {
                 if indexStatus == "?" {
                     entries.append(GitStatusEntry(path: path, status: .untracked, isStaged: false))
                 } else if let status = mapStatus(workTreeStatus) {
-                    entries.append(GitStatusEntry(path: path, status: status, isStaged: false))
+                    entries.append(GitStatusEntry(
+                        path: path,
+                        originalPath: workTreeStatus == "R" ? originalPath : nil,
+                        status: status,
+                        isStaged: false
+                    ))
                 }
             }
         }
