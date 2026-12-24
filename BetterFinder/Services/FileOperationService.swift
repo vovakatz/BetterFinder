@@ -120,6 +120,11 @@ struct FileOperationService: Sendable {
         }
     }
 
+    /// Creates an empty file, or throws if anything already has that name.
+    nonisolated func createEmptyFile(at url: URL) throws {
+        try Data().write(to: url, options: .withoutOverwriting)
+    }
+
     nonisolated func execute(
         items: [TransferItem],
         operation: FileOperationProgress.Operation,

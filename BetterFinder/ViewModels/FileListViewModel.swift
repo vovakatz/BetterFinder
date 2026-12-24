@@ -777,8 +777,12 @@ final class FileListViewModel {
 
     func createFile(name: String) {
         let fileURL = currentURL.appendingPathComponent(name)
-        if !FileManager.default.createFile(atPath: fileURL.path, contents: nil) {
-            errorMessage = "Could not create file \"\(name)\"."
+        do {
+            try FileOperationService().createEmptyFile(at: fileURL)
+        } catch {
+            // `reload` clears `errorMessage`, so that would never be seen.
+            ConflictPrompt.showErrors([error.localizedDescription], in: hostWindow)
+            return
         }
         Task { await reload() }
     }

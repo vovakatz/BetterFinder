@@ -112,6 +112,25 @@ func runServiceTests() async {
         check(box.read("dest/a.txt") == "old" && box.read("dest/a 2.txt") == "new", "keep both: both present")
     }
 
+    await test("create an empty file") { box in
+        @MainActor func creates(_ path: String) -> Bool {
+            (try? FileOperationService().createEmptyFile(at: box.url(path))) != nil
+        }
+        check(creates("new.txt") && box.read("new.txt") == "", "create: empty file")
+
+        try box.file("taken.txt", "keep")
+        check(!creates("taken.txt"), "create over a file: refused")
+        check(box.read("taken.txt") == "keep", "create over a file: untouched")
+
+        try box.file("folder/a", "keep")
+        check(!creates("folder"), "create over a folder: refused")
+        check(box.read("folder/a") == "keep", "create over a folder: untouched")
+
+        try FileManager.default.createSymbolicLink(at: box.url("broken"), withDestinationURL: box.url("target"))
+        check(!creates("broken"), "create over a broken link: refused")
+        check(!FileManager.default.fileExists(atPath: box.url("target").path), "create over a broken link: target not made")
+    }
+
     await test("move to another volume") { box in
         let image = box.url("disk.dmg").path, mount = try box.folder("volume")
         try hdiutil(["create", "-quiet", "-size", "10m", "-fs", "APFS", "-volname", "bftests", image])
