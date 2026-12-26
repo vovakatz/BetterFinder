@@ -2,6 +2,7 @@ import SwiftUI
 import AppKit
 import UniformTypeIdentifiers
 import PDFKit
+import QuickLookUI
 import ImageIO
 
 private enum PreviewContent: @unchecked Sendable {
@@ -10,6 +11,8 @@ private enum PreviewContent: @unchecked Sendable {
     case text
     case image(NSImage)
     case pdf(PDFDocument)
+    /// Anything else that macOS can show. The date tells when the file changes.
+    case quickLook(URL, Date?)
     case unsupported(String)
 }
 
@@ -68,6 +71,8 @@ struct PreviewWidgetView: View {
                         )
                     case .pdf(let document):
                         PDFKitView(document: document)
+                    case .quickLook(let file, let date):
+                        QuickLookView(file: file, date: date)
                     case .unsupported(let kind):
                         Text("Preview not available for \(kind)")
                             .font(.system(size: 11))
@@ -149,7 +154,7 @@ struct PreviewWidgetView: View {
         Task {
             if file.isChangedOnDisk, await !resolveChangeOnDisk(of: file) { return }
             do {
-                try file.save()
+                _ = try await EditPrompt.save(file, in: window.value)
             } catch {
                 ConflictPrompt.showErrors(
                     [error.localizedDescription],
@@ -218,7 +223,7 @@ struct PreviewWidgetView: View {
                 leaveEditedFile()
             }
             content = result.content
-            editedFile = result.text.map { EditedFile(url: url, text: $0, date: result.date) }
+            editedFile = result.text.map { EditedFile(url: url, text: $0, date: result.date, format: result.format) }
             if let editedFile { EditPrompt.track(editedFile, in: window.value) }
             textLanguage = result.textLanguage
             currentImageURL = result.isImage ? url : nil
@@ -242,14 +247,16 @@ struct PreviewWidgetView: View {
     private struct PreviewResult: Sendable {
         let content: PreviewContent
         let text: String?
+        let format: TextFormat
         let date: Date?
         let textLanguage: SyntaxLanguage?
         let isImage: Bool
         let loadedDimension: CGFloat
 
-        nonisolated init(content: PreviewContent, text: String? = nil, date: Date? = nil, textLanguage: SyntaxLanguage? = nil, isImage: Bool = false, loadedDimension: CGFloat = 0) {
+        nonisolated init(content: PreviewContent, text: String? = nil, format: TextFormat = .utf8, date: Date? = nil, textLanguage: SyntaxLanguage? = nil, isImage: Bool = false, loadedDimension: CGFloat = 0) {
             self.content = content
             self.text = text
+            self.format = format
             self.date = date
             self.textLanguage = textLanguage
             self.isImage = isImage
@@ -298,32 +305,26 @@ struct PreviewWidgetView: View {
                 return PreviewResult(content: .unsupported("Unknown"))
             }
 
+            if utType.conforms(to: .directory), !url.isPackage {
+                return PreviewResult(content: .unsupported(utType.localizedDescription ?? utType.identifier))
+            }
+
             if Self.isSVG(url: url, utType: utType) {
                 // Not in a web view, which would run the file's scripts and
                 // load what it links to.
-                guard let image = NSImage(contentsOf: url), image.size.width > 0, image.size.height > 0 else {
-                    return PreviewResult(content: .unsupported(utType.localizedDescription ?? utType.identifier))
+                if let image = NSImage(contentsOf: url), image.size.width > 0, image.size.height > 0 {
+                    // Sharp at any size, so there's never a larger one to load.
+                    return PreviewResult(content: .image(image), isImage: true, loadedDimension: .greatestFiniteMagnitude)
                 }
-                // Sharp at any size, so there's never a larger one to load.
-                return PreviewResult(content: .image(image), isImage: true, loadedDimension: .greatestFiniteMagnitude)
             } else if utType.conforms(to: .pdf) {
-                if let document = PDFDocument(url: url) {
-                    return PreviewResult(content: .pdf(document))
-                } else {
-                    return PreviewResult(content: .unsupported(utType.localizedDescription ?? utType.identifier))
-                }
+                if let document = PDFDocument(url: url) { return PreviewResult(content: .pdf(document)) }
             } else if utType.conforms(to: .image) {
-                return await Self.loadDownsampledImage(url: url, maxDimension: maxDimension)
-            } else if utType.conforms(to: .text)
-                        || utType.conforms(to: .sourceCode)
-                        || utType.conforms(to: .json)
-                        || utType.conforms(to: .xml)
-                        || utType.conforms(to: .yaml)
-                        || utType.conforms(to: .propertyList) {
-                return Self.loadTextResult(from: url, utType: utType)
-            } else {
-                return Self.loadTextResult(from: url, utType: utType)
+                let result = await Self.loadDownsampledImage(url: url, maxDimension: maxDimension)
+                if case .image = result.content { return result }
+            } else if let result = Self.loadTextResult(from: url, utType: utType) {
+                return result
             }
+            return PreviewResult(content: .quickLook(url, EditedFile.modificationDate(of: url)))
         }.value
     }
 
@@ -339,26 +340,19 @@ struct PreviewWidgetView: View {
         return url.pathExtension.caseInsensitiveCompare("svg") == .orderedSame
     }
 
-    nonisolated private static func loadTextResult(from url: URL, utType: UTType) -> PreviewResult {
-        do {
-            let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
-            let fileSize = attrs[.size] as? Int64 ?? 0
-            if fileSize > 1_000_000 {
-                let sizeStr = ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file)
-                return PreviewResult(content: .unsupported("File too large to edit (\(sizeStr))"))
-            } else {
-                let date = EditedFile.modificationDate(of: url)
-                let text = try String(contentsOf: url, encoding: .utf8)
-                return PreviewResult(
-                    content: .text,
-                    text: text,
-                    date: date,
-                    textLanguage: SyntaxLanguage.detect(url: url, utType: utType)
-                )
-            }
-        } catch {
-            return PreviewResult(content: .unsupported(utType.localizedDescription ?? utType.identifier))
+    /// Nil if it isn't a text file.
+    nonisolated private static func loadTextResult(from url: URL, utType: UTType) -> PreviewResult? {
+        let isText = [UTType.text, .sourceCode, .json, .xml, .yaml, .propertyList].contains { utType.conforms(to: $0) }
+        let isUnknown = utType.isDynamic || utType == .data || utType == .unixExecutable
+        guard !url.isPackage, let attributes = try? FileManager.default.attributesOfItem(atPath: url.path) else { return nil }
+
+        let fileSize = attributes[.size] as? Int64 ?? 0
+        if fileSize > 1_000_000 {
+            return isText ? PreviewResult(content: .unsupported("File too large to edit (\(fileSize.formattedFileSize))")) : nil
         }
+        let date = EditedFile.modificationDate(of: url)
+        guard let (text, format) = try? TextFormat.read(url, as: isText ? .text : isUnknown ? .unknown : .other) else { return nil }
+        return PreviewResult(content: .text, text: text, format: format, date: date, textLanguage: SyntaxLanguage.detect(url: url, utType: utType))
     }
 
     private func startPolling() {
@@ -386,6 +380,38 @@ struct PreviewWidgetView: View {
                 }
             }
         }
+    }
+}
+
+private struct QuickLookView: NSViewRepresentable {
+    let file: URL
+    let date: Date?
+
+    final class Coordinator {
+        var date: Date?
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> QLPreviewView {
+        let view = QLPreviewView(frame: .zero, style: .normal)!
+        view.autostarts = false
+        return view
+    }
+
+    func updateNSView(_ view: QLPreviewView, context: Context) {
+        let item = QuickLookItem(file)
+        if view.previewItem?.previewItemURL != item.previewItemURL {
+            view.previewItem = item
+        } else if context.coordinator.date != date {
+            view.refreshPreviewItem()
+        }
+        context.coordinator.date = date
+    }
+
+    static func dismantleNSView(_ view: QLPreviewView, coordinator: Coordinator) {
+        // Otherwise a movie could go on playing.
+        view.close()
     }
 }
 

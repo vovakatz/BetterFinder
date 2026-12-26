@@ -102,7 +102,8 @@ BetterFinder includes seven swappable widget panels that can be placed in the ri
 - **Text files** — editable with monospaced font and save button
 - **Images** — inline display with aspect ratio preservation
 - **PDFs** — rendered via PDFKit in continuous single-page mode
-- **Fallback** — attempts UTF-8 text rendering for unknown file types
+- **Text encodings** — UTF-8, UTF-16 and older ones such as Latin-1, kept when saving
+- **Everything else** — audio, video, Office documents and more through Quick Look
 
 #### Terminal Widget
 - **Full terminal emulator** — powered by SwiftTerm, running zsh as a login shell
@@ -162,6 +163,7 @@ BetterFinder includes seven swappable widget panels that can be placed in the ri
 - **Cmd+[ / Cmd+]** — Back / Forward
 - **Cmd+Up** — Enclosing Folder
 - **Cmd+Down** — Open
+- **Space or Cmd+Y** — Quick Look
 - **Shift+Cmd+N** — New Folder
 - **Cmd+F** — Find
 - **Cmd+R** — Refresh

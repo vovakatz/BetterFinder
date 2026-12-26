@@ -485,6 +485,12 @@ final class FileListViewModel {
 
     // MARK: - Menu bar
 
+    /// The selected files, in the order they're listed.
+    var quickLookURLs: [URL] {
+        guard !selectedItems.isEmpty else { return [] }
+        return displayItems.lazy.map(\.fileItem).filter { self.selectedItems.contains($0.id) && $0.url.isFileURL }.map(\.url)
+    }
+
     func canPerform(_ command: MenuCommand) -> Bool {
         switch command {
         case .goBack: canGoBack
@@ -492,6 +498,7 @@ final class FileListViewModel {
         case .goToParent: canGoToParent
         case .newFolder: isShowingFolder
         case .open, .moveToTrash: !selectedItems.isEmpty
+        case .quickLook: !quickLookURLs.isEmpty
         default: true
         }
     }
@@ -501,6 +508,7 @@ final class FileListViewModel {
         switch command {
         case .newFolder: showNewFolder = true
         case .open: openItems(selectedItems)
+        case .quickLook: QuickLook.open()
         case .connectToServer: showConnectToServer = true
         case .moveToTrash: moveToTrash(selectedItems)
         case .selectAll: selectedItems = Set(displayItems.map(\.id))

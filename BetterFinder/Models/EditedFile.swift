@@ -6,13 +6,15 @@ import Foundation
 final class EditedFile {
     let url: URL
     var text: String
+    private(set) var format: TextFormat
     private var savedText: String
     /// The file's modification date when it was last read or saved.
     private var knownDate: Date?
 
     /// `date` must be read before the text, so a change in between is noticed.
-    init(url: URL, text: String, date: Date?) {
+    init(url: URL, text: String, date: Date?, format: TextFormat = .utf8) {
         self.url = url
+        self.format = format
         self.text = text
         self.savedText = text
         self.knownDate = date
@@ -34,26 +36,37 @@ final class EditedFile {
         knownDate = Self.modificationDate(of: url)
     }
 
+    /// The file's text encoding doesn't have all of the text's characters.
+    struct EncodingError: LocalizedError {
+        var errorDescription: String? { "It has characters that its text encoding doesn’t have." }
+    }
+
     /// Writes to the file even if it has changed on disk.
-    func save() throws {
-        let text = text
-        try Self.write(text, to: Self.linkTarget(of: url))
+    func save(as newFormat: TextFormat? = nil) throws {
+        let text = text, format = newFormat ?? format
+        guard let data = format.data(for: text) else { throw EncodingError() }
+        let file = Self.linkTarget(of: url)
+        // Replacing the file drops the note. In UTF-8 it's only kept if it was there.
+        let hadNote = TextFormat.hasNote(file)
+        try Self.write(data, to: file)
+        if hadNote || format.encoding != .utf8 { format.note(with: file) }
+        self.format = format
         savedText = text
         acceptChangeOnDisk()
     }
 
     /// Changes only what's in the file. An atomic write would replace it with a
     /// new one that has no tags or other attributes.
-    private static func write(_ text: String, to file: URL) throws {
+    private static func write(_ data: Data, to file: URL) throws {
         guard file.itemExists else {
-            try text.write(to: file, atomically: true, encoding: .utf8)
+            try data.write(to: file, options: .atomic)
             return
         }
         let fileManager = FileManager.default
         let folder = try fileManager.url(for: .itemReplacementDirectory, in: .userDomainMask, appropriateFor: file, create: true)
         defer { try? fileManager.removeItem(at: folder) }
         let newFile = folder.appendingPathComponent(file.lastPathComponent)
-        try text.write(to: newFile, atomically: false, encoding: .utf8)
+        try data.write(to: newFile)
         _ = try fileManager.replaceItemAt(file, withItemAt: newFile)
     }
 

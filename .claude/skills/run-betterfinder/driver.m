@@ -208,7 +208,7 @@ static NSEventModifierFlags parseModifiers(NSArray<NSString *> *names) {
 
 static void postKey(NSString *name, NSEventModifierFlags flags) {
     NSDictionary<NSString *, NSArray *> *named = @{
-        @"return": @[@"\r", @36], @"escape": @[@"\x1b", @53], @"tab": @[@"\t", @48], @"delete": @[@"\x7f", @51],
+        @"return": @[@"\r", @36], @"escape": @[@"\x1b", @53], @"space": @[@" ", @49], @"tab": @[@"\t", @48], @"delete": @[@"\x7f", @51],
         @"left": @[[NSString stringWithFormat:@"%C", (unichar)NSLeftArrowFunctionKey], @123],
         @"right": @[[NSString stringWithFormat:@"%C", (unichar)NSRightArrowFunctionKey], @124],
         @"down": @[[NSString stringWithFormat:@"%C", (unichar)NSDownArrowFunctionKey], @125],

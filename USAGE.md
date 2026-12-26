@@ -184,6 +184,13 @@ The status bar at the bottom of each pane shows the number of selected items and
 - **Press Return** with a file selected to open it.
 - **Right-click > Open** from the context menu.
 
+### Quick Look
+
+Press **Space**, or choose **File > Quick Look** (Cmd+Y), to see the selected files in a larger window. Press Space again to close it.
+
+- With one file selected, the arrow keys go on moving the selection, and Quick Look follows it.
+- With several files selected, the arrow keys go from one to the next.
+
 ### Open With
 
 Right-click a file and choose **Open With** to see a submenu of all applications that can open it, or all of the selected files:
@@ -505,12 +512,14 @@ Previews the selected file inline within the widget.
 | Images | Displayed with aspect-fit scaling |
 | PDFs | Rendered via PDFKit in continuous single-page mode with auto-scaling |
 | Text files (including source code, JSON, XML, etc.) | Shown in an editable monospaced text editor |
-| Other files | Attempts UTF-8 text rendering; shows "Preview not available" if not decodable |
+| Other files that contain text | Shown in the text editor too |
+| Audio, video, Office documents and everything else | Shown by Quick Look, as in Finder |
 
 **Text Editing:**
 - Text files are displayed in a fully editable text editor with a monospaced font.
 - A **Save** button appears in the widget header. It turns accent-colored when you have unsaved changes.
 - Click **Save** or press Cmd+S to write your changes back to the file.
+- Files in UTF-8, UTF-16 and older encodings, such as Latin-1 and Shift JIS, can be edited, and stay in their encoding. If you type a character that it doesn't have, BetterFinder offers to save the file as UTF-8.
 - Files larger than 100 KB display a "File too large to edit" message instead.
 - Unsaved changes are lost when you select a different file.
 
@@ -651,6 +660,7 @@ Monitoring starts when the widget appears and stops automatically when it is hid
 | Cmd+[ and Cmd+] | Go back and forward |
 | Cmd+Up | Go to the enclosing folder |
 | Cmd+Down | Open selected items |
+| Space or Cmd+Y | Quick Look |
 | Shift+Cmd+N | New folder |
 | Cmd+F | Search |
 | Shift+Cmd+Period | Show or hide hidden files |

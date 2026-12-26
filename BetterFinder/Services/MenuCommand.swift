@@ -5,7 +5,7 @@ import AppKit
 /// Sent to every window, which checks whether it's in front. A `FocusedValue`
 /// would be simpler, but it's nil when the menu's actions run.
 enum MenuCommand {
-    case newFolder, open, save, connectToServer, moveToTrash, selectAll, find
+    case newFolder, open, quickLook, save, connectToServer, moveToTrash, selectAll, find
     case refresh, toggleHiddenFiles, showAsGallery, showAsList
     case goBack, goForward, goToParent
 

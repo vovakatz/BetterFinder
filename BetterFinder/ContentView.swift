@@ -286,7 +286,6 @@ struct ContentView: View {
         .background(WindowReader { window in
             fileListVM.hostWindow = window
             secondFileListVM.hostWindow = window
-            if let window { WindowResponder.attach(to: window) }
             updateMenuTarget()
         })
         .onChange(of: ObjectIdentifier(activeVM)) { updateMenuTarget() }
@@ -328,6 +327,7 @@ struct ContentView: View {
     }
 
     private func updateMenuTarget() {
+        if let window = fileListVM.hostWindow { WindowResponder.attach(to: window, activePane: activeVM) }
         if fileListVM.hostWindow?.isKeyWindow == true {
             MenuTarget.shared.pane = activeVM
         } else {

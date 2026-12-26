@@ -37,6 +37,7 @@ struct FileListView: View {
     /// Gets the items to open, and the one that was double-clicked, if known.
     let onOpen: (Set<FileItem.ID>, FileItem.ID?) -> Void
     var onOpenWith: (Set<URL>, URL) -> Void = { _, _ in }
+    var onQuickLook: () -> Void = {}
     let onToggleExpand: (FileItem) -> Void
     var viewMode: ViewMode = .list
 
@@ -306,6 +307,7 @@ struct FileListView: View {
         .environment(\.defaultMinListRowHeight, 20)
         .paneDropTarget(isEnabled: isShowingFolder, onDrop: onDrop)
         .onHover { doubleClickProxy.isHovered = $0 }
+        .onKeyPress(.space) { toggleQuickLook() }
         .onKeyPress(.return) {
             if renamingURL != nil {
                 return .ignored // let TextField handle it
@@ -383,6 +385,7 @@ struct FileListView: View {
         .focusEffectDisabled()
         .paneDropTarget(isEnabled: isShowingFolder, onDrop: onDrop)
         .onHover { doubleClickProxy.isHovered = $0 }
+        .onKeyPress(.space) { toggleQuickLook() }
         .onKeyPress(.return) {
             if renamingURL != nil {
                 return .ignored
@@ -413,6 +416,12 @@ struct FileListView: View {
                 commitRename(for: renaming)
             }
         }
+    }
+
+    private func toggleQuickLook() -> KeyPress.Result {
+        guard renamingURL == nil else { return .ignored }
+        if !QuickLook.close() { onQuickLook() }
+        return .handled
     }
 
     private func clickThumbnail(_ id: FileItem.ID) {

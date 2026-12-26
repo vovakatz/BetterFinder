@@ -65,14 +65,34 @@ enum EditPrompt {
             }
             do {
                 if failure == nil {
-                    try file.save()
+                    _ = try await save(file, in: window)
                 } else if let copy = await askForLocation(of: file, in: window) {
-                    try file.text.write(to: copy, atomically: true, encoding: .utf8)
+                    let data = file.format.data(for: file.text) ?? Data(file.text.utf8)
+                    try data.write(to: copy, options: .atomic)
                     return true
                 }
             } catch {
                 failure = error.localizedDescription
             }
+        }
+        return true
+    }
+
+    /// Saves the file, and offers UTF-8 if its text encoding doesn't have all
+    /// of the characters. Returns false if the user cancels.
+    static func save(_ file: EditedFile, in window: NSWindow?) async throws -> Bool {
+        do {
+            try file.save()
+        } catch is EditedFile.EncodingError {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = "“\(file.name)” can’t be saved with its text encoding."
+            alert.informativeText = "It’s stored as \(String.localizedName(of: file.format.encoding)), which doesn’t have all of the characters you typed. "
+                + "UTF-8 has them, but some older programs can’t read it."
+            alert.addButton(withTitle: "Save as UTF-8")
+            alert.addButton(withTitle: "Cancel")
+            guard await ConflictPrompt.show(alert, in: window) == .alertFirstButtonReturn else { return false }
+            try file.save(as: .utf8)
         }
         return true
     }

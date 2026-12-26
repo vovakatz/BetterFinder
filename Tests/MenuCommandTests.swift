@@ -91,4 +91,29 @@ func runMenuCommandTests() async {
         await waitUntil { names(pane) == ["b"] }
         check(names(pane) == ["b"] && pane.mode == .directory(pane.currentURL), "menu: back in the folder")
     }
+
+    await test("menu: Quick Look") { box in
+        for name in ["c", "a", "b", "folder/inside"] { try box.file(name) }
+        let pane = await open(box.root)
+        @MainActor func shown() -> [String] { pane.quickLookURLs.map(\.lastPathComponent) }
+        check(shown().isEmpty && !pane.canPerform(.quickLook), "quick look: nothing selected")
+        pane.selectedItems = Set(pane.items.map(\.id))
+        let order = pane.displayItems.map(\.fileItem.name)
+        check(shown() == order && pane.canPerform(.quickLook), "quick look: in the list's order \(shown())")
+        pane.toggleSort(by: .name)
+        await waitUntil { pane.displayItems.map(\.fileItem.name) != order }
+        check(shown() == pane.displayItems.map(\.fileItem.name) && shown() != order, "quick look: follows the order \(shown())")
+        pane.selectedItems = Set(pane.items.filter { $0.name == "b" }.map(\.id))
+        check(shown() == ["b"], "quick look: only what's selected \(shown())")
+
+        try FileManager.default.createSymbolicLink(at: box.url("link"), withDestinationURL: box.url("folder/inside"))
+        try FileManager.default.createSymbolicLink(at: box.url("broken"), withDestinationURL: box.url("gone"))
+        let link = QuickLookItem(box.url("link")), broken = QuickLookItem(box.url("broken"))
+        check(link.previewItemURL.lastPathComponent == "inside" && link.previewItemTitle == "link", "quick look: a link shows its file, under its own name")
+        check(broken.previewItemURL.lastPathComponent == "broken", "quick look: a broken link shows itself")
+
+        let network = FileListViewModel(startURL: URL(string: "network://")!)
+        network.selectedItems = [URL(string: "network://nas")!]
+        check(network.quickLookURLs.isEmpty && !network.canPerform(.quickLook), "quick look: not for servers")
+    }
 }

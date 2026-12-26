@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import QuickLookUI
 
 @main
 struct BetterFinderApp: App {
@@ -31,6 +32,10 @@ private struct MenuBar: Commands {
                 MenuCommand.open.send(orWhileTyping: #selector(NSResponder.moveToEndOfDocument(_:)))
             }
             .keyboardShortcut(.downArrow, modifiers: .command)
+            Button("Quick Look") {
+                if !QuickLook.close() { MenuCommand.quickLook.send() }
+            }
+            .keyboardShortcut("y", modifiers: .command)
             Button("Connect to Server...") { MenuCommand.connectToServer.send() }
                 .keyboardShortcut("k", modifiers: .command)
             Divider()
@@ -105,17 +110,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 /// Comes last in a window's responder chain, so the Edit menu's Select All ends
 /// up here unless a text field or list that has the keyboard takes it.
+/// Quick Look finds the files to show here too.
 final class WindowResponder: NSResponder, NSMenuItemValidation {
     private static var key = 0
+    private let quickLook = QuickLook()
 
-    static func attach(to window: NSWindow) {
-        guard objc_getAssociatedObject(window, &key) == nil else { return }
+    static func attach(to window: NSWindow, activePane: FileListViewModel) {
+        if let responder = objc_getAssociatedObject(window, &key) as? WindowResponder {
+            responder.quickLook.pane = activePane
+            return
+        }
         let responder = WindowResponder()
+        responder.quickLook.pane = activePane
         // The responder chain doesn't keep it alive.
         objc_setAssociatedObject(window, &key, responder, .OBJC_ASSOCIATION_RETAIN)
         responder.nextResponder = window.nextResponder
         window.nextResponder = responder
     }
+
+    override func acceptsPreviewPanelControl(_ panel: QLPreviewPanel!) -> Bool { true }
+    override func beginPreviewPanelControl(_ panel: QLPreviewPanel!) { quickLook.take(panel) }
+    override func endPreviewPanelControl(_ panel: QLPreviewPanel!) { quickLook.leave(panel) }
 
     override func selectAll(_ sender: Any?) {
         MenuCommand.selectAll.send()
