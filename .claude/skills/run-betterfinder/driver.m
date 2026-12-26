@@ -394,17 +394,40 @@ static void pressButton(NSString *title) {
 
 // MARK: - Context menus
 
-static void logMenu(void) {
+// "Tags > Red" names an item in a submenu, which SwiftUI fills in when it opens.
+static NSMenuItem *findMenuItem(NSString *path) {
+    NSMenu *menu = openMenu;
+    NSMenuItem *item = nil;
+    for (NSString *title in [path componentsSeparatedByString:@" > "]) {
+        if (item) {
+            menu = item.submenu;
+            if ([menu.delegate respondsToSelector:@selector(menuNeedsUpdate:)]) [menu.delegate menuNeedsUpdate:menu];
+            if ([menu.delegate respondsToSelector:@selector(menuWillOpen:)]) [menu.delegate menuWillOpen:menu];
+            [menu update];
+        }
+        item = [menu itemWithTitle:title];
+        if (!item) return nil;
+    }
+    return item;
+}
+
+static void logMenu(NSString *path) {
     if (!openMenu) { logLine(@"menu: no context menu is open"); return; }
+    NSMenu *menu = openMenu;
+    if (path.length) {
+        // Finding something inside it fills it in.
+        findMenuItem([path stringByAppendingString:@" > "]);
+        menu = findMenuItem(path).submenu;
+    }
     NSMutableArray *titles = [NSMutableArray array];
-    for (NSMenuItem *item in openMenu.itemArray) {
+    for (NSMenuItem *item in menu.itemArray) {
         if (!item.isSeparatorItem) [titles addObject:item.title];
     }
     logLine(@"menu: %@", [titles componentsJoinedByString:@" | "]);
 }
 
 static void pickMenuItem(NSString *title) {
-    NSMenuItem *item = [openMenu itemWithTitle:title];
+    NSMenuItem *item = findMenuItem(title);
     if (!item) { logLine(@"pick: no open menu item titled \"%@\"", title); return; }
     // Same order as a real selection: the menu closes first, then the action fires.
     [openMenu cancelTrackingWithoutAnimation];
@@ -561,7 +584,7 @@ static void runStep(NSString *line) {
     } else if ([command isEqual:@"default"]) {
         logLine(@"default %@ = %@", rest, [NSUserDefaults.standardUserDefaults objectForKey:rest]);
     } else if ([command isEqual:@"menu"]) {
-        logMenu();
+        logMenu(rest);
     } else if ([command isEqual:@"pick"]) {
         pickMenuItem(rest);
     } else if ([command isEqual:@"windows"]) {

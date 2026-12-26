@@ -157,6 +157,35 @@ final class TagService {
         }
     }
 
+    /// Saves an edit made to one list of tags shown for all of `urls`. Adds or
+    /// removes only the tags that differ between `old` and `new`, so each file
+    /// keeps the ones that only it has. Tries every file before throwing.
+    @MainActor
+    func applyEdit(from old: [FileTag], to new: [FileTag], on urls: [URL]) throws {
+        let oldNames = Set(old.map(\.name)), newNames = Set(new.map(\.name))
+        let added = new.filter { !oldNames.contains($0.name) }
+        let removed = oldNames.subtracting(newNames)
+        guard !added.isEmpty || !removed.isEmpty else { return }
+
+        var successes: [URL] = []
+        var failures: [(URL, Error)] = []
+        for url in urls {
+            let current = tags(for: url)
+            var updated = current.filter { !removed.contains($0.name) }
+            for tag in added where !updated.contains(where: { $0.name == tag.name }) { updated.append(tag) }
+            if updated != current {
+                do {
+                    try setTags(updated, on: [url])
+                } catch let error as TagWriteError {
+                    failures += error.failures
+                    continue
+                }
+            }
+            successes.append(url)
+        }
+        if !failures.isEmpty { throw TagWriteError(successes: successes, failures: failures) }
+    }
+
     /// Toggle behaviour: if every URL has the tag, removes it from all;
     /// otherwise adds it to every URL that doesn't have it.
     @MainActor

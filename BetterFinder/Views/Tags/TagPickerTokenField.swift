@@ -5,19 +5,18 @@ import AppKit
 /// colored dot + name, with autocomplete sourced from the current tag
 /// catalog. Editing commits the new tag list via the `onCommit` closure.
 struct TagPickerTokenField: NSViewRepresentable {
-    /// The current tag list. Bound so external changes (selection
-    /// replaced, etc.) reset the field.
-    @Binding var tags: [FileTag]
+    /// The current tag list. A different one resets the field.
+    let tags: [FileTag]
 
     /// Available tags for autocomplete.
     let availableTags: [FileTag]
 
-    /// Called when the user commits a change (Return, blur, or token
-    /// add/remove). Receives the new tag list.
+    /// Called with the new tag list once a tag is finished or removed, but not
+    /// while one is being typed.
     var onCommit: ([FileTag]) -> Void = { _ in }
 
     func makeNSView(context: Context) -> NSTokenField {
-        let field = NSTokenField()
+        let field = AppendingTokenField()
         field.tokenStyle = .rounded
         field.delegate = context.coordinator
         field.completionDelay = 0.1
@@ -25,15 +24,19 @@ struct TagPickerTokenField: NSViewRepresentable {
         field.cell?.usesSingleLineMode = false
         field.cell?.wraps = true
         field.objectValue = tags.map(\.name)
+        context.coordinator.shownNames = tags.map(\.name)
         return field
     }
 
     func updateNSView(_ field: NSTokenField, context: Context) {
         context.coordinator.parent = self
-        let currentNames = (field.objectValue as? [String]) ?? []
-        let desiredNames = tags.map(\.name)
-        if currentNames != desiredNames {
-            field.objectValue = desiredNames
+        // Compared with what was last set, not with the field, which may also
+        // hold text that's still being typed.
+        let names = tags.map(\.name)
+        if context.coordinator.shownNames != names {
+            context.coordinator.shownNames = names
+            field.objectValue = names
+            (field as? AppendingTokenField)?.moveCursorToEnd()
         }
     }
 
@@ -43,6 +46,7 @@ struct TagPickerTokenField: NSViewRepresentable {
 
     final class Coordinator: NSObject, NSTokenFieldDelegate {
         var parent: TagPickerTokenField
+        var shownNames: [String] = []
 
         init(parent: TagPickerTokenField) {
             self.parent = parent
@@ -61,10 +65,12 @@ struct TagPickerTokenField: NSViewRepresentable {
             return matches
         }
 
-        // Commit on every change (token added or removed).
+        // Commit when a token is added or removed. Finished tokens are
+        // attachments in the editor, so any other text is still being typed.
         func controlTextDidChange(_ obj: Notification) {
             guard let field = obj.object as? NSTokenField else { return }
-            commit(field)
+            let isTyping = field.currentEditor()?.string.contains { $0 != "\u{fffc}" } ?? false
+            if !isTyping { commit(field) }
         }
 
         // Commit on blur and Return.
@@ -74,7 +80,10 @@ struct TagPickerTokenField: NSViewRepresentable {
         }
 
         private func commit(_ field: NSTokenField) {
-            let names = (field.objectValue as? [String]) ?? []
+            var seen: Set<String> = []
+            let names = ((field.objectValue as? [String]) ?? []).filter { seen.insert($0).inserted }
+            guard names != shownNames else { return }
+            shownNames = names
             let resolved = names.map { name -> FileTag in
                 if let known = parent.availableTags.first(where: { $0.name == name }) {
                     return known
@@ -83,5 +92,21 @@ struct TagPickerTokenField: NSViewRepresentable {
             }
             parent.onCommit(resolved)
         }
+    }
+}
+
+/// Keeps the cursor at the end when it gets focus or new tags. A text field
+/// normally selects everything, and then typing a new tag would replace the others.
+private final class AppendingTokenField: NSTokenField {
+    override func becomeFirstResponder() -> Bool {
+        let accepted = super.becomeFirstResponder()
+        moveCursorToEnd()
+        return accepted
+    }
+
+    /// Does nothing unless the field is being edited.
+    func moveCursorToEnd() {
+        guard let editor = currentEditor() else { return }
+        editor.selectedRange = NSRange(location: editor.string.utf16.count, length: 0)
     }
 }
