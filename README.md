@@ -73,7 +73,8 @@ A powerful, feature-rich macOS file manager built with SwiftUI. BetterFinder bri
 - **Remove favorites** — right-click to remove custom entries
 - **Persistent favorites** — sidebar favorites are saved across app restarts
 - **Volumes** — automatically lists all mounted local and external drives
-- **Network volumes** — shows mounted remote volumes with one-click eject button
+- **Network volumes** — lists mounted remote volumes
+- **Eject button** — for external drives, disk images, and network volumes; says what's using a drive that can't be ejected
 - **Auto-refresh** — volume list updates when drives are mounted or unmounted
 
 ### Network Browsing

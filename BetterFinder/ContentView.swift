@@ -126,6 +126,9 @@ struct ContentView: View {
                     viewModel: sidebarVM,
                     selection: $sidebarSelection,
                     onEmptyTrash: { emptyTrash() },
+                    onEject: { volume in
+                        Task { await sidebarVM.volumeService.eject(volume, in: fileListVM.hostWindow) }
+                    },
                     onTagReclick: { _ in
                         Task { @MainActor in
                             activeVM.closeTagQuery()
@@ -320,6 +323,10 @@ struct ContentView: View {
             guard let window = notification.object as? NSWindow, window === fileListVM.hostWindow else { return }
             terminals.end()
             clearMenuTarget()
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)) { notification in
+            guard let volume = notification.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL else { return }
+            for pane in [fileListVM, secondFileListVM] { pane.volumeWasEjected(volume) }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             fileListVM.retryIfNetworkDenied()

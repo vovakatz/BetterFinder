@@ -19,6 +19,8 @@ struct SidebarItem: Identifiable, Hashable {
     let icon: String
     let category: SidebarCategory
     var isDefault: Bool = false
+    /// Whether it's a disk or server that can be ejected.
+    var canEject = false
 
     var url: URL { id }
 

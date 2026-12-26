@@ -35,7 +35,8 @@ final class VolumeService {
                 id: url,
                 name: name,
                 icon: icon,
-                category: category
+                category: category,
+                canEject: VolumeEjector.canEject(url)
             )
         }
     }
@@ -51,6 +52,20 @@ final class VolumeService {
 
     var networkVolumes: [SidebarItem] {
         volumes.filter { $0.category == .network }
+    }
+
+    /// The volumes that are being ejected, which can take a while.
+    private(set) var ejecting: Set<URL> = []
+
+    /// Says so in `window` if it doesn't work.
+    func eject(_ volume: SidebarItem, in window: NSWindow?) async {
+        guard ejecting.insert(volume.url).inserted else { return }
+        defer { ejecting.remove(volume.url) }
+        do {
+            try await VolumeEjector.eject(volume.url)
+        } catch {
+            ConflictPrompt.showErrors([VolumeEjector.explanation(of: error)], title: "“\(volume.name)” couldn’t be ejected.", in: window)
+        }
     }
 
     private func observeMountEvents() {

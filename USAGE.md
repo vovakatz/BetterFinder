@@ -413,7 +413,9 @@ Favorites are saved to UserDefaults and persist across app sessions.
 
 **Local Volumes** — all mounted local and external drives are listed automatically. The list updates in real time when drives are mounted or unmounted.
 
-**Network Volumes** — mounted remote volumes (SMB/AFP) appear here with an **Eject** button. Hover over a network volume to reveal the eject button (a circle with an eject icon). Click it to unmount and eject the volume.
+**Network Volumes** — mounted remote volumes (SMB/AFP) appear here too.
+
+**Ejecting:** USB drives, disk images, memory cards, and network volumes have an eject button at the right. If a disk has several volumes, each button unmounts one of them, and the last one ejects the disk. If something on the volume is still in use, BetterFinder tells you which program is using it. A pane that shows a folder on an ejected volume goes to your home folder.
 
 ---
 
@@ -462,7 +464,7 @@ For connecting to a specific server address:
 
 ### Ejecting Network Volumes
 
-Mounted network volumes appear in the sidebar under Locations. Hover over a network volume to reveal the eject button, then click it to unmount.
+Mounted network volumes appear in the sidebar under Locations. Click the eject button next to one to unmount it.
 
 ---
 

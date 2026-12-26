@@ -15,7 +15,12 @@ func withVolume(_ box: Sandbox, size: String = "10m", format: String = "APFS", _
     let image = box.url("disk.dmg").path, mount = try box.folder("volume")
     try hdiutil(["create", "-quiet", "-size", size, "-fs", format, "-volname", "bftests", image])
     try hdiutil(["attach", "-quiet", "-nobrowse", "-mountpoint", mount.path, image])
-    defer { try? hdiutil(["detach", "-quiet", "-force", mount.path]) }
+    defer {
+        // `body` may have ejected it.
+        if (try? URL(filePath: mount.path).resourceValues(forKeys: [.isVolumeKey]))?.isVolume == true {
+            try? hdiutil(["detach", "-quiet", "-force", mount.path])
+        }
+    }
     try await body()
 }
 

@@ -31,6 +31,8 @@ private struct EjectButton: View {
                     Circle()
                         .fill(.white.opacity(isHovering ? 0.15 : 0))
                 )
+                // Otherwise only the small symbol can be clicked.
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovering in
@@ -43,6 +45,7 @@ struct SidebarView: View {
     let viewModel: SidebarViewModel
     @Binding var selection: URL?
     var onEmptyTrash: () -> Void = {}
+    var onEject: (SidebarItem) -> Void = { _ in }
     /// Called when a tag row is tapped while it is already the current
     /// `selection`. Used to clear the active tag filter.
     var onTagReclick: (URL) -> Void = { _ in }
@@ -89,13 +92,8 @@ struct SidebarView: View {
                 Label(viewModel.networkItem.name, systemImage: viewModel.networkItem.icon)
                     .tag(viewModel.networkItem.url)
 
-                ForEach(viewModel.localVolumes) { item in
-                    Label(item.name, systemImage: item.icon)
-                        .tag(item.url)
-                }
-
-                ForEach(viewModel.networkVolumes) { item in
-                    ejectableVolumeRow(item)
+                ForEach(viewModel.localVolumes + viewModel.networkVolumes) { item in
+                    volumeRow(item)
                 }
             }
 
@@ -134,21 +132,21 @@ struct SidebarView: View {
         }
     }
 
-    private func ejectableVolumeRow(_ item: SidebarItem) -> some View {
+    private func volumeRow(_ item: SidebarItem) -> some View {
         HStack {
             Label(item.name, systemImage: item.icon)
-            Spacer()
-            EjectButton { ejectVolume(item.url) }
-                .help("Eject \(item.name)")
+            if item.canEject {
+                Spacer()
+                if viewModel.volumeService.ejecting.contains(item.url) {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .frame(width: 18, height: 18)
+                } else {
+                    EjectButton { onEject(item) }
+                        .help("Eject \(item.name)")
+                }
+            }
         }
         .tag(item.url)
-    }
-
-    private func ejectVolume(_ url: URL) {
-        do {
-            try NSWorkspace.shared.unmountAndEjectDevice(at: url)
-        } catch {
-            // Silently fail — volume may already be ejected
-        }
     }
 }

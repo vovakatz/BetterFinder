@@ -341,6 +341,16 @@ final class FileListViewModel {
         show(.directory(url))
     }
 
+    /// Goes home if the pane shows something that was on `volume`.
+    func volumeWasEjected(_ volume: URL) {
+        guard currentURL.isFileURL, !isTagView else { return }
+        // Not `fullyResolvedPath`, which is spelled differently for a folder that's gone.
+        let path = currentURL.resolvingSymlinksInPath().path, volumePath = volume.resolvingSymlinksInPath().path
+        // A link to a folder on it can't be resolved anymore.
+        guard path == volumePath || path.hasPrefix(volumePath + "/") || !FileManager.default.fileExists(atPath: path) else { return }
+        navigate(to: FileManager.default.homeDirectoryForCurrentUser)
+    }
+
     func openTagQuery(_ tag: FileTag) {
         show(.tagQuery(tag))
     }
