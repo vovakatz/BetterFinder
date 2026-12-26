@@ -346,9 +346,9 @@ func runGitTests() async {
         git.toolPath = { commands += 1; return "/usr/bin:/bin" }
         git.startWatching()
         await git.refresh(for: box.url("watched/open"))
+        let perRefresh = commands
         // The test's own setup can still be reported.
         try await Task.sleep(for: .seconds(2))
-        let perRefresh = commands / 2
 
         _ = await sh("echo changed > first.txt", in: repo)
         await waitForChange { !git.statusEntries.isEmpty }
