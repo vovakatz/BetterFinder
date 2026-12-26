@@ -68,6 +68,7 @@ struct SyntaxHighlightingTextView: NSViewRepresentable {
             context.coordinator.isProgrammaticChange = true
             textView.string = text
             context.coordinator.isProgrammaticChange = false
+            context.coordinator.undoManager.removeAllActions()
         }
         colorer.language = language
         colorer.textChanged()
@@ -77,10 +78,15 @@ struct SyntaxHighlightingTextView: NSViewRepresentable {
         var parent: SyntaxHighlightingTextView
         var colorer: SyntaxColorer?
         var isProgrammaticChange = false
+        /// The window's is for files. Undoing past the first edit here mustn't
+        /// go on to move those.
+        let undoManager = UndoManager()
 
         init(parent: SyntaxHighlightingTextView) {
             self.parent = parent
         }
+
+        func undoManager(for view: NSTextView) -> UndoManager? { undoManager }
 
         func textDidChange(_ notification: Notification) {
             guard !isProgrammaticChange, let textView = notification.object as? NSTextView else { return }

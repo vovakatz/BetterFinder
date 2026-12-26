@@ -286,6 +286,8 @@ struct ContentView: View {
         .background(WindowReader { window in
             fileListVM.hostWindow = window
             secondFileListVM.hostWindow = window
+            fileListVM.undoManager = window?.undoManager
+            secondFileListVM.undoManager = window?.undoManager
             updateMenuTarget()
         })
         .onChange(of: ObjectIdentifier(activeVM)) { updateMenuTarget() }

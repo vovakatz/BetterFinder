@@ -43,6 +43,7 @@ A powerful, feature-rich macOS file manager built with SwiftUI. BetterFinder bri
 - **Rename** — click-pause-click inline rename with automatic filename stem selection (extension preserved)
 - **Copy / Cut / Paste** — full clipboard operations; asks to keep both, replace, or cancel when a name is taken
 - **Move to Trash** — reversible deletion via system Trash
+- **Undo and Redo** — for moves, renames and Move to Trash
 - **Permanent Delete** — irreversible deletion with confirmation dialog
 - **Compress** — create ZIP archives from selected files/folders with resource fork preservation
 - **Select All** — select all displayed items
@@ -160,6 +161,7 @@ BetterFinder includes seven swappable widget panels that can be placed in the ri
 - **Cmd+V** — Paste
 - **Cmd+A** — Select All
 - **Cmd+Delete** — Move to Trash
+- **Cmd+Z / Shift+Cmd+Z** — Undo / Redo a move, a rename or Move to Trash
 - **Cmd+[ / Cmd+]** — Back / Forward
 - **Cmd+Up** — Enclosing Folder
 - **Cmd+Down** — Open

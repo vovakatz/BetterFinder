@@ -109,6 +109,8 @@ struct FileOperationResult: Sendable {
     var needsPermission: [URL] = []
     /// Items that couldn't be removed because they, or items in them, are locked.
     var locked: [URL] = []
+    /// Where items are in the Trash now.
+    var trashed: [URL: URL] = [:]
 
     var allSucceeded: Bool {
         errors.isEmpty && needsPermission.isEmpty && locked.isEmpty
@@ -116,6 +118,8 @@ struct FileOperationResult: Sendable {
 }
 
 struct FileOperationService: Sendable {
+    nonisolated init() {}
+
     private nonisolated enum PlannedNodeKind {
         case directory
         case item
@@ -370,6 +374,7 @@ struct FileOperationService: Sendable {
         var errors: [String] = []
         var needsPermission: [URL] = []
         var locked: [URL] = []
+        var trashed: [URL: URL] = [:]
         // What's in a folder can stay locked in the Trash.
         let includesContents = operation != .trash
         var finishedCount = 0
@@ -404,7 +409,9 @@ struct FileOperationService: Sendable {
                 defer { FileLock.lockAgain(unlocked) }
                 do {
                     if operation == .trash {
-                        try fileManager.trashItem(at: url, resultingItemURL: nil)
+                        var newURL: NSURL?
+                        try fileManager.trashItem(at: url, resultingItemURL: &newURL)
+                        trashed[url] = newURL as URL?
                     } else {
                         try fileManager.removeItem(at: url)
                     }
@@ -425,7 +432,9 @@ struct FileOperationService: Sendable {
                 finishedCount += 1
             }
         }
-        return FileOperationResult(completedSources: completed, errors: errors, needsPermission: needsPermission, locked: locked)
+        return FileOperationResult(
+            completedSources: completed, errors: errors, needsPermission: needsPermission, locked: locked, trashed: trashed
+        )
     }
 
     /// Hears about each item inside a folder being deleted, and can stop it.

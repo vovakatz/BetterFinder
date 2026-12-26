@@ -15,6 +15,10 @@ struct QueuedFileOperation: Identifiable {
     /// Called on the main actor once the operation has run, including after a
     /// cancel. Not called for an operation removed from the queue before it started.
     let onFinish: (FileOperationResult) -> Void
+    /// What this does, undoes or redoes, if that can be undone.
+    var change: FileChange?
+    /// Called if the user removes the operation from the queue before it started.
+    var onRemoved: () -> Void = {}
 
     /// "“Vacation 2025”" for a single item, "3 items" otherwise.
     private var itemsPhrase: String {
@@ -73,6 +77,8 @@ final class FileOperationQueue {
         items: [TransferItem],
         destination: URL,
         operation: FileOperationProgress.Operation,
+        change: FileChange? = nil,
+        onRemoved: @escaping () -> Void = {},
         onFinish: @escaping (FileOperationResult) -> Void
     ) {
         guard !items.isEmpty else { return }
@@ -81,8 +87,14 @@ final class FileOperationQueue {
             sources: items.map(\.source),
             destination: destination,
             operation: operation,
-            run: { service.execute(items: items, operation: operation, isCancelled: $0, progress: $1) },
-            onFinish: onFinish
+            run: {
+                let result = service.execute(items: items, operation: operation, isCancelled: $0, progress: $1)
+                change?.add(items.filter { result.completedSources.contains($0.source) }.map { ($0.source, $0.destination) })
+                return result
+            },
+            onFinish: onFinish,
+            change: change,
+            onRemoved: onRemoved
         ))
         startNextIfIdle()
     }
@@ -92,6 +104,8 @@ final class FileOperationQueue {
         of urls: [URL],
         operation: FileOperationProgress.Operation,
         unlocking: Bool = false,
+        change: FileChange? = nil,
+        onRemoved: @escaping () -> Void = {},
         onFinish: @escaping (FileOperationResult) -> Void
     ) {
         guard !urls.isEmpty else { return }
@@ -100,8 +114,31 @@ final class FileOperationQueue {
             sources: urls,
             destination: nil,
             operation: operation,
-            run: { service.remove(urls, operation: operation, unlocking: unlocking, isCancelled: $0, progress: $1) },
-            onFinish: onFinish
+            run: {
+                let result = service.remove(urls, operation: operation, unlocking: unlocking, isCancelled: $0, progress: $1)
+                change?.add(result.trashed.map { ($0.key, $0.value) })
+                return result
+            },
+            onFinish: onFinish,
+            change: change,
+            onRemoved: onRemoved
+        ))
+        startNextIfIdle()
+    }
+
+    /// Undoes or redoes a change. If it's still being made, that stops first.
+    func enqueue(_ change: FileChange, undoing: Bool, onFinish: @escaping (FileOperationResult) -> Void) {
+        pending.removeAll { $0.change === change }
+        if current?.change === change { cancelCurrent() }
+
+        let items = change.items(toUndo: undoing)
+        pending.append(QueuedFileOperation(
+            sources: items.map(\.current),
+            destination: items.first?.target.deletingLastPathComponent(),
+            operation: change.kind == .trash && !undoing ? .trash : .move,
+            run: { change.perform(undoing: undoing, isCancelled: $0, progress: $1) },
+            onFinish: onFinish,
+            change: change
         ))
         startNextIfIdle()
     }
@@ -121,7 +158,8 @@ final class FileOperationQueue {
     }
 
     func removePending(id: QueuedFileOperation.ID) {
-        pending.removeAll { $0.id == id }
+        guard let index = pending.firstIndex(where: { $0.id == id }) else { return }
+        pending.remove(at: index).onRemoved()
     }
 
     private func startNextIfIdle() {

@@ -6,19 +6,28 @@ import AppKit
 enum ItemDeleter {
     /// `onRemoved` is called once the queued work is done, and again after
     /// removing locked items, and each item that took an administrator.
+    /// `onEnd` is called when nothing more will be removed. What was moved to
+    /// the Trash is noted in `change`.
     static func remove(
         _ urls: [URL],
         operation: FileOperationProgress.Operation,
         unlocking: Bool = false,
+        change: FileChange? = nil,
         queue: FileOperationQueue,
         window: @escaping () -> NSWindow?,
+        onEnd: @escaping () -> Void = {},
         onRemoved: @escaping (Set<URL>) -> Void
     ) {
-        queue.enqueueRemoval(of: urls, operation: operation, unlocking: unlocking) { result in
+        queue.enqueueRemoval(of: urls, operation: operation, unlocking: unlocking, change: change, onRemoved: onEnd) { result in
             onRemoved(result.completedSources)
             Task {
-                if !result.locked.isEmpty, await askAboutLocked(result.locked, operation: operation, in: window()) {
-                    remove(result.locked, operation: operation, unlocking: true, queue: queue, window: window, onRemoved: onRemoved)
+                var removesLocked = false
+                if !result.locked.isEmpty {
+                    removesLocked = await askAboutLocked(result.locked, operation: operation, in: window())
+                }
+                defer { if !removesLocked { onEnd() } }
+                if removesLocked {
+                    remove(result.locked, operation: operation, unlocking: true, change: change, queue: queue, window: window, onEnd: onEnd, onRemoved: onRemoved)
                 }
                 var errors = result.errors
                 for (index, url) in result.needsPermission.enumerated() {
@@ -27,7 +36,9 @@ enum ItemDeleter {
                     if answer == .stop { break }
                     guard answer == .authenticate else { continue }
                     switch await removeAsAdministrator(url, operation: operation) {
-                    case .removed: onRemoved([url])
+                    case .removed(let newURL):
+                        if let newURL { change?.add([(url, newURL)]) }
+                        onRemoved([url])
                     case .cancelled: break
                     case .failed(let message): errors.append(message)
                     }
@@ -100,7 +111,8 @@ enum ItemDeleter {
     // MARK: - Administrator
 
     private enum AdministratorResult {
-        case removed
+        /// To this place, if it wasn't deleted.
+        case removed(URL?)
         case cancelled
         case failed(String)
     }
@@ -122,7 +134,7 @@ enum ItemDeleter {
             "-e",
             "do shell script \(appleScriptQuote(command)) with prompt \"BetterFinder wants to remove an item.\" with administrator privileges",
         ])
-        if result.exitCode == 0 { return .removed }
+        if result.exitCode == 0 { return .removed(destination) }
         if result.stderr.contains("(-128)") { return .cancelled }
         let reason = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
         return .failed("“\(url.lastPathComponent)” couldn’t be removed. \(reason)")

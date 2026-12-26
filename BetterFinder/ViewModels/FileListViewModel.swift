@@ -124,6 +124,8 @@ final class FileListViewModel {
     private(set) var deletePrompt = (title: "", message: "")
     /// The window that shows this pane's conflict prompts.
     @ObservationIgnored weak var hostWindow: NSWindow?
+    /// The window's, for undoing moves, renames and Move to Trash.
+    @ObservationIgnored weak var undoManager: UndoManager?
     @ObservationIgnored private var isResolvingConflicts = false
 
     // Move (drop) state
@@ -1017,8 +1019,46 @@ final class FileListViewModel {
             showFailure("“\(url.lastPathComponent)” couldn’t be renamed.", error.localizedDescription)
             return
         }
+        let change = FileChange(.rename)
+        change.add([(url, newURL)])
+        offerToUndo(change)
         keepOpen(url, renamedTo: newURL)
         Task { await refresh(selecting: newURL) }
+    }
+
+    // MARK: - Undo
+
+    /// Also works for a change that's only about to be made. If it's undone
+    /// before that's finished, it's stopped.
+    private func offerToUndo(_ change: FileChange, undoing: Bool = true) {
+        // The undo manager doesn't keep its target alive, but it does keep what
+        // the closure captures.
+        undoManager?.registerUndo(withTarget: change) { [weak self, change] _ in
+            self?.perform(change, undoing: undoing)
+        }
+        undoManager?.setActionName(change.kind.rawValue)
+    }
+
+    private func perform(_ change: FileChange, undoing: Bool) {
+        // While undoing, this offers Redo.
+        offerToUndo(change, undoing: !undoing)
+        let before = change.items(toUndo: undoing)
+        fileOperationQueue?.enqueue(change, undoing: undoing) { [weak self] result in
+            var errors = result.errors
+            errors += (result.needsPermission + result.locked).map { "You don’t have permission to move “\($0.lastPathComponent)”." }
+            if !errors.isEmpty { ConflictPrompt.showErrors(errors, in: self?.hostWindow) }
+            guard let self else { return }
+            forgetIfUnchanged(change, undoing: !undoing)
+            if change.kind == .rename {
+                for item in before where result.completedSources.contains(item.current) { keepOpen(item.current, renamedTo: item.target) }
+            }
+            Task { await self.refresh() }
+        }
+    }
+
+    /// Without this, Undo or Redo would be offered, but do nothing.
+    private func forgetIfUnchanged(_ change: FileChange, undoing: Bool = true) {
+        if change.items(toUndo: undoing).isEmpty { undoManager?.removeAllActions(withTarget: change) }
     }
 
     // MARK: - Create operations
@@ -1092,7 +1132,9 @@ final class FileListViewModel {
     private func removeFromPane(_ urls: Set<URL>, operation: FileOperationProgress.Operation) {
         // They stay in the list until they're gone, and mustn't be removed twice.
         selectedItems.subtract(urls)
-        remove(Array(urls), operation: operation) { [weak self] _ in
+        let change = operation == .trash && !urls.isEmpty ? FileChange(.trash) : nil
+        if let change { offerToUndo(change) }
+        remove(Array(urls), operation: operation, change: change) { [weak self] _ in
             Task { await self?.refresh() }
         }
     }
@@ -1100,14 +1142,17 @@ final class FileListViewModel {
     private func remove(
         _ urls: [URL],
         operation: FileOperationProgress.Operation,
+        change: FileChange? = nil,
         onRemoved: @escaping (Set<URL>) -> Void
     ) {
         guard let fileOperationQueue else { return }
         ItemDeleter.remove(
             urls,
             operation: operation,
+            change: change,
             queue: fileOperationQueue,
             window: { [weak self] in self?.hostWindow },
+            onEnd: { [weak self] in if let change { self?.forgetIfUnchanged(change) } },
             onRemoved: onRemoved
         )
     }
@@ -1224,12 +1269,17 @@ final class FileListViewModel {
         cutEntry: ClipboardEntry?
     ) {
         guard let fileOperationQueue else { return }
+        let change = operation == .move ? FileChange(.move) : nil
+        if let change { offerToUndo(change) }
 
         fileOperationQueue.enqueue(
             items: items,
             destination: destination,
-            operation: operation
+            operation: operation,
+            change: change,
+            onRemoved: { [weak self] in if let change { self?.forgetIfUnchanged(change) } }
         ) { [weak self, clipboardService] result in
+            if let change { self?.forgetIfUnchanged(change) }
             // Both matter even if the window has been closed.
             if !result.errors.isEmpty {
                 ConflictPrompt.showErrors(result.errors, in: self?.hostWindow)

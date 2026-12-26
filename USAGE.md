@@ -274,6 +274,15 @@ Right-click a file and choose **Copy Path/Reference** for these options:
 - Click **Delete** to confirm or **Cancel** to abort.
 - This is irreversible — files are removed immediately.
 
+### Undo
+
+Press **Cmd+Z**, or choose **Edit > Undo**, to take back the last move, rename or Move to Trash. **Shift+Cmd+Z** does it again. Each window remembers its own actions until you close it.
+
+- If you undo a move that's still running, it stops, and what was already moved goes back.
+- An item stays where it is if its old name has been taken since. BetterFinder tells you which.
+- An item that a move replaced doesn't come back.
+- While you type in the Preview panel, Cmd+Z only undoes your typing.
+
 ### Compress (Zip)
 
 - Right-click > **Compress**
@@ -657,6 +666,7 @@ Monitoring starts when the widget appears and stops automatically when it is hid
 | Cmd+V | Paste items into current directory |
 | Cmd+A | Select all items in the active pane |
 | Cmd+Delete | Move selected items to Trash |
+| Cmd+Z, Shift+Cmd+Z | Undo and redo a move, a rename or Move to Trash |
 | Cmd+[ and Cmd+] | Go back and forward |
 | Cmd+Up | Go to the enclosing folder |
 | Cmd+Down | Open selected items |

@@ -15,7 +15,7 @@ xcodebuild build -project BetterFinder.xcodeproj -scheme BetterFinder -configura
 xcodebuild build -project BetterFinder.xcodeproj -scheme BetterFinder -configuration Release -quiet
 ```
 
-`Tests/run.sh` checks the copy/move logic (`TransferPlanner`, `FileOperationService`, `FileCopier`), deleting (`ItemDeleter`, `FileLock`), compressing (`Archiver`), copying and pasting (`ClipboardService`), the preview editor's file handling (`EditedFile`, `TextFormat`) and colors (`SyntaxHighlighter`), quitting (`QuitPrompt`), git (`GitService`, `ProcessRunner`, `LoginShell`), the System Monitor's figures (`SystemMonitorService`), tags (`TagService`, `TagAttribute`), typing into the Terminal (`ShellPrompt`), ending its shell (`ShellProcess`), typing passwords to tools (`PasswordPrompt`), selecting in gallery view (`GridSelection`), noticing changes to open folders, the apps in Open With (`OpenWith`), the menu bar's commands (`MenuCommand`), navigation, creating, renaming, the Network list and network sign-in (`FileListViewModel`). It builds everything except the views and terminal. Nothing else has tests. No linter is configured.
+`Tests/run.sh` checks the copy/move logic (`TransferPlanner`, `FileOperationService`, `FileCopier`), deleting (`ItemDeleter`, `FileLock`), undoing (`FileChange`), compressing (`Archiver`), copying and pasting (`ClipboardService`), the preview editor's file handling (`EditedFile`, `TextFormat`) and colors (`SyntaxHighlighter`), quitting (`QuitPrompt`), git (`GitService`, `ProcessRunner`, `LoginShell`), the System Monitor's figures (`SystemMonitorService`), tags (`TagService`, `TagAttribute`), typing into the Terminal (`ShellPrompt`), ending its shell (`ShellProcess`), typing passwords to tools (`PasswordPrompt`), selecting in gallery view (`GridSelection`), noticing changes to open folders, the apps in Open With (`OpenWith`), the menu bar's commands (`MenuCommand`), navigation, creating, renaming, the Network list and network sign-in (`FileListViewModel`). It builds everything except the views and terminal. Nothing else has tests. No linter is configured.
 
 ## Architecture
 
@@ -56,4 +56,5 @@ Single external dependency: **SwiftTerm** (terminal emulation), managed via Swif
 - Network browsing uses `NWBrowser` for Bonjour discovery (Info.plist must list each service type, and macOS reports missing Local Network access as a `.waiting` state) and `smbutil` CLI for share enumeration; shares are mounted with NetFS
 - File operations go through `FileListViewModel` which coordinates with `ClipboardService`
 - Copy, move, trash and delete run in the background through the window's `FileOperationQueue`, one at a time
+- A move, rename or Move to Trash is recorded as a `FileChange` and registered with the window's `UndoManager` before it runs
 - Drag-and-drop uses custom `DropDelegate` implementations
