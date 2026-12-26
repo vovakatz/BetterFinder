@@ -32,14 +32,14 @@ A powerful, feature-rich macOS file manager built with SwiftUI. BetterFinder bri
 ### Navigation
 
 - **Back/Forward history** — full navigation history with back and forward buttons
-- **Parent directory** — navigate up one level
+- **Enclosing folder** — go up one level with Cmd+Up or the Go menu
 - **Breadcrumb path bar** — clickable, scrollable path components from volume root to current directory. Click the current directory or empty area to edit the path directly
 - **Network-aware breadcrumbs** — displays Network > Host > Share > path when inside mounted network shares
 - **Sidebar navigation** — click any sidebar item to navigate instantly
 
 ### File Operations
 
-- **Create** — new files and new folders via toolbar buttons, context menu, or keyboard shortcuts
+- **Create** — new files and new folders via toolbar buttons or the context menu, and new folders with Shift+Cmd+N
 - **Rename** — click-pause-click inline rename with automatic filename stem selection (extension preserved)
 - **Copy / Cut / Paste** — full clipboard operations; asks to keep both, replace, or cancel when a name is taken
 - **Move to Trash** — reversible deletion via system Trash
@@ -72,6 +72,7 @@ A powerful, feature-rich macOS file manager built with SwiftUI. BetterFinder bri
 - **Drag to reorder** — rearrange favorites by dragging
 - **Remove favorites** — right-click to remove custom entries
 - **Persistent favorites** — sidebar favorites are saved across app restarts
+- **Tags** — click a tag to see every file that has it
 - **Volumes** — automatically lists all mounted local and external drives
 - **Network volumes** — lists mounted remote volumes
 - **Eject button** — for external drives, disk images, and network volumes; says what's using a drive that can't be ejected

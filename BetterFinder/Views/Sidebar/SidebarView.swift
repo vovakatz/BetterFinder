@@ -81,6 +81,7 @@ struct SidebarView: View {
                             .disabled(item.isDefault)
                         }
                 }
+                .onMove { viewModel.moveFavorites(from: $0, to: $1) }
                 .dropDestination(for: URL.self) { urls, index in
                     for url in urls {
                         viewModel.insertFavorite(url: url, at: index)

@@ -1,4 +1,4 @@
-import Foundation
+import SwiftUI
 
 private struct StoredFavorite: Codable {
     let path: String
@@ -36,6 +36,10 @@ final class SidebarViewModel {
         let item = SidebarItem(id: url, name: name, icon: "folder", category: .favorites)
         let clampedIndex = min(index, favorites.count)
         favorites.insert(item, at: clampedIndex)
+    }
+
+    func moveFavorites(from source: IndexSet, to destination: Int) {
+        favorites.move(fromOffsets: source, toOffset: destination)
     }
 
     private static func defaultFavorites() -> [SidebarItem] {

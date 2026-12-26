@@ -14,5 +14,6 @@ SOURCES=$(ls BetterFinder/{Extensions,Models,Services}/*.swift | grep -v -e Term
 xcrun swiftc -j "$(sysctl -n hw.ncpu)" -swift-version 5 -default-isolation MainActor -o "$BUILD/$NAME" \
     $SOURCES \
     BetterFinder/ViewModels/FileListViewModel.swift \
+    BetterFinder/ViewModels/SidebarViewModel.swift \
     Tests/*.swift
 "$BUILD/$NAME"

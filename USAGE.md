@@ -33,7 +33,7 @@ A complete guide to using every feature in BetterFinder.
 
 When you first launch BetterFinder, the window opens at a default size of 1000 x 650 points showing your home directory. The interface is divided into three main areas:
 
-- **Left Sidebar** — favorites and mounted volumes
+- **Left Sidebar** — favorites, disks and servers, and tags
 - **Center Area** — the file browser with a toolbar, file list, and optional bottom panel
 - **Right Panel** — two stacked widget slots
 
@@ -375,7 +375,7 @@ Drop files onto the empty area of a pane to move them into the current directory
 - **Default** (no modifier) — dropping triggers a **Move** operation.
 - **Hold Cmd** while dropping — triggers a **Copy** operation.
 
-Both operations show a confirmation alert listing the items and destination before proceeding. If a name is already taken in the destination, the conflict prompt appears instead (see [Copy, Cut, and Paste](#copy-cut-and-paste)).
+Both operations show a confirmation alert listing the items and destination before proceeding, unless you turn that off in Settings. If a name is already taken in the destination, the conflict prompt appears instead (see [Copy, Cut, and Paste](#copy-cut-and-paste)).
 
 ### Drag to Add Sidebar Favorites
 
@@ -385,7 +385,7 @@ You can drag folders from the file list onto the Favorites section of the sideba
 
 ## Sidebar
 
-The left sidebar has two sections: **Favorites** and **Locations**.
+The left sidebar has three sections: **Favorites**, **Locations** and **Tags**.
 
 ### Favorites
 
@@ -401,7 +401,7 @@ Default favorites included out of the box:
 
 **Adding favorites:** Drag a folder from the file list and drop it onto the Favorites section. The folder is inserted at the drop position.
 
-**Reordering favorites:** Drag favorites within the list to rearrange them.
+**Reordering favorites:** Drag a favorite up or down in the list.
 
 **Removing favorites:** Right-click a custom favorite and select **Remove**. Built-in default favorites cannot be removed (the Remove option is disabled for them).
 
@@ -416,6 +416,10 @@ Favorites are saved to UserDefaults and persist across app sessions.
 **Network Volumes** — mounted remote volumes (SMB/AFP) appear here too.
 
 **Ejecting:** USB drives, disk images, memory cards, and network volumes have an eject button at the right. If a disk has several volumes, each button unmounts one of them, and the last one ejects the disk. If something on the volume is still in use, BetterFinder tells you which program is using it. A pane that shows a folder on an ejected volume goes to your home folder.
+
+### Tags
+
+Lists the tags that Finder shows in its own sidebar. Click one to see every file on your Mac that has it. Click it again, or use the Back button, to return to the folder you came from.
 
 ---
 
@@ -497,7 +501,7 @@ Widget selections are saved and restored between sessions.
 Displays comprehensive metadata for the currently selected file.
 
 **When no file is selected:** Shows "No Selection."
-**When multiple files are selected:** Shows the count (e.g., "3 items selected").
+**When multiple files are selected:** Shows the count (e.g., "3 items selected"), a **Tags** field that changes the tags of all of them, and a list of the files. Click one in the list to see its details.
 **When one file is selected:** Shows a scrollable panel with the following sections:
 
 **Basic Info:**
@@ -545,8 +549,8 @@ Previews the selected file inline within the widget.
 - A **Save** button appears in the widget header. It turns accent-colored when you have unsaved changes.
 - Click **Save** or press Cmd+S to write your changes back to the file.
 - Files in UTF-8, UTF-16 and older encodings, such as Latin-1 and Shift JIS, can be edited, and stay in their encoding. If you type a character that it doesn't have, BetterFinder offers to save the file as UTF-8.
-- Files larger than 100 KB display a "File too large to edit" message instead.
-- Unsaved changes are lost when you select a different file.
+- Text files larger than 1 MB display a "File too large to edit" message instead.
+- If you have unsaved changes when you select a different file, close the window or quit, BetterFinder asks whether to save them.
 
 ---
 
