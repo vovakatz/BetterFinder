@@ -263,4 +263,23 @@ func runNavigationTests() async {
         share.navigate(to: URL(filePath: "/Volumes/docs-old"))
         check(!names(share).contains("Network"), "path: similar name isn't in the share")
     }
+
+    await test("servers with an IPv6 address") { _ in
+        for (address, name) in [("smb://[fe80::1]/Docs", "fe80::1"), ("smb://[fe80::1%25en0]/Docs", "fe80::1%en0")] {
+            let url = URL(string: address)!, host = url.host() ?? ""
+            let server = URL(string: address.replacing("smb:", with: "network:").replacing("/Docs", with: ""))
+            var share = NavigationState(url: URL(filePath: "/Volumes/docs"))
+            share.networkMounts[URL(filePath: "/Volumes/docs")] = (hostname: host, shareName: "Docs")
+            check(share.parentURL == server, "ipv6: a share's parent is its server \(share.parentURL?.absoluteString ?? "nil")")
+            check(share.pathComponents.map(\.name) == ["Network", name, "Docs"] && share.pathComponents[1].url == server, "ipv6: path \(share.pathComponents)")
+            let atServer = NavigationState(url: server!)
+            check(atServer.pathComponents.map(\.name) == ["Network", name] && atServer.parentURL == URL(string: "network://"), "ipv6: path of the server")
+            check(NetworkShare(id: "", name: "Docs", hostname: host, type: .smb).mountURL == url, "ipv6: address of a share")
+            check(NetworkHost(id: "", name: name, hostname: host, services: []).networkURL == server, "ipv6: address of the server")
+        }
+        // Not an address at all, but nothing to crash over.
+        var odd = NavigationState(url: URL(filePath: "/Volumes/docs"))
+        odd.networkMounts[URL(filePath: "/Volumes/docs")] = (hostname: "a b", shareName: "Docs")
+        check(odd.pathComponents.map(\.name) == ["Network", "a b", "Docs"] && odd.parentURL == URL(string: "network://"), "odd server name: leads to the Network list")
+    }
 }

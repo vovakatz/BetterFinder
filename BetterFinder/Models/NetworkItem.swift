@@ -19,6 +19,19 @@ nonisolated enum ServerAddress {
         return (name.addingPercentEncoding(withAllowedCharacters: allowed) ?? "") + serviceSuffix
     }
 
+    /// Where the pane shows the server's shares. The list of servers, if `host`
+    /// isn't something that can be in a URL.
+    static func networkURL(_ host: String) -> URL {
+        URL(string: "network://\(inURL(host))") ?? URL(string: "network://")!
+    }
+
+    /// `URL.host()` leaves out the brackets that an IPv6 address needs in a URL.
+    static func inURL(_ host: String) -> String {
+        // With only one colon, it's a port that follows.
+        let isIPv6 = host.firstIndex(of: ":") != host.lastIndex(of: ":")
+        return isIPv6 && !host.hasPrefix("[") ? "[\(host)]" : host
+    }
+
     /// What to call the server when talking to the user.
     static func displayName(_ host: String) -> String {
         var name = host
@@ -37,7 +50,7 @@ struct NetworkHost: Identifiable, Hashable {
     var services: Set<NetworkServiceType>
 
     var networkURL: URL {
-        URL(string: "network://\(hostname)")!
+        ServerAddress.networkURL(hostname)
     }
 }
 
@@ -70,7 +83,7 @@ struct NetworkShare: Identifiable, Hashable {
         // Escaped, since a share's name can contain spaces, "#", "?" or "%".
         let allowed = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/;"))
         let path = name.addingPercentEncoding(withAllowedCharacters: allowed) ?? name
-        return URL(string: "\(type.rawValue)://\(hostname)/\(path)")!
+        return URL(string: "\(type.rawValue)://\(ServerAddress.inURL(hostname))/\(path)") ?? ServerAddress.networkURL(hostname)
     }
 }
 

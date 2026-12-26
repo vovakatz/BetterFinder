@@ -83,7 +83,9 @@ class NetworkService {
 
     func enumerateShares(on hostname: String, credentials: NetworkCredentials? = nil) async -> ShareEnumerationResult {
         // smbutil finds plain names itself, but needs the full address of a service.
-        let cleanHost = hostname.hasSuffix("._tcp.local") ? hostname : hostname.replacingOccurrences(of: ".local", with: "")
+        let cleanHost = hostname.hasSuffix("._tcp.local")
+            ? hostname
+            : ServerAddress.inURL(hostname.replacingOccurrences(of: ".local", with: ""))
 
         let result: ProcessResult
         if let credentials, !credentials.username.isEmpty {

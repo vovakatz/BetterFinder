@@ -36,7 +36,7 @@ struct NavigationState {
             let mountPath = mount.mountURL.standardizedFileURL.path(percentEncoded: false)
             let currentPath = currentURL.standardizedFileURL.path(percentEncoded: false)
             if currentPath == mountPath {
-                return URL(string: "network://\(mount.hostname)")!
+                return ServerAddress.networkURL(mount.hostname)
             }
         }
         return canGoToParent ? currentURL.deletingLastPathComponent() : nil
@@ -71,7 +71,7 @@ struct NavigationState {
         if let mount = networkMountInfo {
             var components: [(name: String, url: URL)] = []
             let rootNetworkURL = URL(string: "network://")!
-            let hostURL = URL(string: "network://\(mount.hostname)")!
+            let hostURL = ServerAddress.networkURL(mount.hostname)
             let displayHost = ServerAddress.displayName(mount.hostname)
 
             components.append((name: "Network", url: rootNetworkURL))
