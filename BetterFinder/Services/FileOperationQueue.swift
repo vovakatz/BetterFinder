@@ -30,6 +30,9 @@ struct QueuedFileOperation: Identifiable {
     /// "Copying 3 items to “Archive”"
     var runningTitle: String { title(verb: operation.presentParticiple) }
 
+    /// "copying 3 items to “Archive”", for the middle of a sentence.
+    var runningPhrase: String { runningTitle.prefix(1).lowercased() + runningTitle.dropFirst() }
+
     private func title(verb: String) -> String {
         switch operation {
         case .copy, .move:
@@ -58,15 +61,13 @@ final class FileOperationQueue {
     private(set) var progress: FileOperationProgress?
     private(set) var pending: [QueuedFileOperation] = []
 
+    /// Every queue with an operation running, in all windows. Being listed also
+    /// keeps a queue alive, so it finishes even if its window is closed.
+    private(set) static var busy: [FileOperationQueue] = []
+
     @ObservationIgnored private let service = FileOperationService()
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var latestProgress: FileOperationProgress?
-
-    deinit {
-        // The window that owned this queue closed. Stop the running
-        // operation, as the per-pane task did before the queue existed.
-        task?.cancel()
-    }
 
     func enqueue(
         items: [TransferItem],
@@ -110,6 +111,14 @@ final class FileOperationQueue {
         task?.cancel()
     }
 
+    /// Drops what's waiting, cancels the running operation and returns once it
+    /// has stopped and cleaned up.
+    func stop() async {
+        pending.removeAll()
+        task?.cancel()
+        await task?.value
+    }
+
     func removePending(id: QueuedFileOperation.ID) {
         pending.removeAll { $0.id == id }
     }
@@ -119,6 +128,7 @@ final class FileOperationQueue {
 
         let next = pending.removeFirst()
         current = next
+        if !Self.busy.contains(where: { $0 === self }) { Self.busy.append(self) }
         latestProgress = FileOperationProgress(
             operation: next.operation,
             completedUnitCount: 0,
@@ -160,5 +170,6 @@ final class FileOperationQueue {
         task = nil
         finished.onFinish(result)
         startNextIfIdle()
+        if current == nil { Self.busy.removeAll { $0 === self } }
     }
 }

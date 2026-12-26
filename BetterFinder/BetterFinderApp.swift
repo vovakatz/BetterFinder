@@ -52,13 +52,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        // Already asking about a file, so let the user answer that first.
-        if EditPrompt.isAsking {
+        // Already asking something, so let the user answer that first.
+        if QuitPrompt.isAsking {
             NSSound.beep()
             return .terminateCancel
         }
-        guard EditPrompt.hasUnsavedEdits else { return .terminateNow }
-        Task { sender.reply(toApplicationShouldTerminate: await EditPrompt.saveBeforeQuitting()) }
+        guard QuitPrompt.isNeeded else { return .terminateNow }
+        Task { sender.reply(toApplicationShouldTerminate: await QuitPrompt.prepareToQuit()) }
         return .terminateLater
     }
 }

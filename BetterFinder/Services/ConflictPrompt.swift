@@ -58,7 +58,18 @@ enum ConflictPrompt {
         var lines = Array(errors.prefix(shown))
         if errors.count > shown { lines.append("…and \(errors.count - shown) more.") }
         alert.informativeText = lines.joined(separator: "\n")
-        Task { _ = await show(alert, in: window) }
+        let id = UUID()
+        openErrors[id] = Task {
+            _ = await show(alert, in: window)
+            openErrors[id] = nil
+        }
+    }
+
+    private static var openErrors: [UUID: Task<Void, Never>] = [:]
+
+    /// Returns once the user has closed every alert from `showErrors`.
+    static func waitForErrors() async {
+        while let next = openErrors.values.first { await next.value }
     }
 
     /// Set only by tests, which have nobody to answer an alert.

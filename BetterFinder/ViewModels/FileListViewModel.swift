@@ -1069,6 +1069,10 @@ final class FileListViewModel {
             destination: destination,
             operation: operation
         ) { [weak self] result in
+            // Shown even if the window has been closed.
+            if !result.errors.isEmpty {
+                ConflictPrompt.showErrors(result.errors, in: self?.hostWindow)
+            }
             guard let self else { return }
 
             if let cutEntry, self.clipboardService?.current?.id == cutEntry.id {
@@ -1080,9 +1084,6 @@ final class FileListViewModel {
                 }
             }
 
-            if !result.errors.isEmpty {
-                ConflictPrompt.showErrors(result.errors, in: self.hostWindow)
-            }
             Task { await self.reload() }
         }
     }

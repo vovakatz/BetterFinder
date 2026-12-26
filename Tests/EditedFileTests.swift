@@ -73,4 +73,76 @@ func runQuitTests() async {
         check(done && box.read("a") == "new a" && box.read("b") == "old", "quit: saves only what was chosen")
         check(!EditPrompt.isAsking && c.text == "old", "quit: finished asking")
     }
+
+    // MARK: Files still being copied
+
+    @MainActor func startReplacing(_ box: Sandbox, in queue: FileOperationQueue) throws {
+        let source = try box.folder("src/Big")
+        for i in 0..<3000 { FileManager.default.createFile(atPath: source.appendingPathComponent("f\(i)").path, contents: Data("new".utf8)) }
+        try box.file("dest/Big/old.txt", "old")
+        queue.enqueue(
+            items: [TransferItem(source: source, destination: box.url("dest/Big"), replacing: FileIdentity(of: box.url("dest/Big")))],
+            destination: box.url("dest"), operation: .copy) { _ in }
+    }
+    @MainActor func waitForCopying(_ box: Sandbox) async {
+        await waitUntil { let count = box.names("dest/Big").count; return count > 1 && count < 3000 }
+    }
+
+    await test("quitting during a copy") { box in
+        asked = []; answers = []
+        let queue = FileOperationQueue()
+        check(!QuitPrompt.isNeeded, "quit during a copy: nothing to ask about when idle")
+        try startReplacing(box, in: queue)
+        await waitForCopying(box)
+        check(QuitPrompt.isNeeded, "quit during a copy: needs to ask")
+
+        answers = [.alertFirstButtonReturn]
+        let quits = await QuitPrompt.prepareToQuit()
+        check(!quits && asked.count == 1 && queue.current != nil, "quit during a copy: can keep going")
+
+        answers = [.alertSecondButtonReturn]
+        let stopped = await QuitPrompt.prepareToQuit()
+        check(stopped && queue.current == nil, "quit during a copy: waits until it has stopped")
+        check(box.names("dest/Big") == ["old.txt"] && box.names("dest") == ["Big"], "quit during a copy: old folder put back \(box.names("dest"))")
+        check(!QuitPrompt.isNeeded, "quit during a copy: nothing left to ask about")
+    }
+
+    await test("quitting with operations waiting") { box in
+        asked = []; answers = [.alertSecondButtonReturn]
+        let queue = FileOperationQueue()
+        try startReplacing(box, in: queue)
+        queue.enqueueRemoval(of: [try box.file("keep")], operation: .delete) { _ in }
+        let quits = await QuitPrompt.prepareToQuit()
+        check(quits && queue.current == nil && queue.pending.isEmpty, "quit with a queue: all stopped")
+        check(box.read("keep") == "x", "quit with a queue: waiting operation never ran")
+    }
+
+    await test("quitting after closing the window that was copying") { box in
+        asked = []; answers = [.alertSecondButtonReturn]
+        var queue: FileOperationQueue? = FileOperationQueue()
+        try startReplacing(box, in: queue!)
+        await waitForCopying(box)
+        queue = nil
+        check(QuitPrompt.isNeeded, "quit without a window: still asks")
+        let quits = await QuitPrompt.prepareToQuit()
+        check(quits && asked.count == 1, "quit without a window: asked")
+        check(box.names("dest/Big") == ["old.txt"] && box.names("dest") == ["Big"], "quit without a window: old folder put back")
+    }
+
+    await test("quitting with a copy and unsaved edits") { box in
+        asked = []; answers = [.alertSecondButtonReturn, .alertThirdButtonReturn]
+        let url = try box.file("note", "old")
+        let file = EditedFile(url: url, text: "old", date: EditedFile.modificationDate(of: url))
+        EditPrompt.track(file, in: nil)
+        file.text = "new"
+        let queue = FileOperationQueue()
+        try startReplacing(box, in: queue)
+        await waitForCopying(box)
+        let quits = await QuitPrompt.prepareToQuit()
+        check(!quits && asked.count == 2, "quit with both: cancelled at the edits")
+        check(queue.current != nil, "quit with both: copy not stopped")
+        await waitUntil { queue.current == nil }
+        check(box.names("dest/Big").count == 3000 && file.hasChanges, "quit with both: copy finished, edits kept")
+        file.text = "old"
+    }
 }
