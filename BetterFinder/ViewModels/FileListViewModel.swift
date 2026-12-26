@@ -117,6 +117,8 @@ final class FileListViewModel {
     var clipboardService: ClipboardService?
     var fileOperationQueue: FileOperationQueue?
     var canPaste: Bool { isShowingFolder && clipboardService?.canPaste == true }
+    var showNewFolder = false
+    var showNewFile = false
     var showDeleteConfirmation = false
     var itemsToDelete: Set<URL> = []
     private(set) var deletePrompt = (title: "", message: "")
@@ -250,7 +252,7 @@ final class FileListViewModel {
     /// A tag view isn't in the history. Back returns to the folder under it.
     var canGoBack: Bool { isTagView || navigationState.canGoBack }
     var canGoForward: Bool { navigationState.canGoForward }
-    var canGoToParent: Bool { navigationState.canGoToParent }
+    var canGoToParent: Bool { !isTagView && navigationState.canGoToParent }
 
     var pathComponents: [(name: String, url: URL)] {
         navigationState.pathComponents
@@ -476,10 +478,44 @@ final class FileListViewModel {
     }
 
     func navigateToParent() {
-        if let parent = navigationState.parentURL {
+        if canGoToParent, let parent = navigationState.parentURL {
             navigate(to: parent)
         }
     }
+
+    // MARK: - Menu bar
+
+    func canPerform(_ command: MenuCommand) -> Bool {
+        switch command {
+        case .goBack: canGoBack
+        case .goForward: canGoForward
+        case .goToParent: canGoToParent
+        case .newFolder: isShowingFolder
+        case .open, .moveToTrash: !selectedItems.isEmpty
+        default: true
+        }
+    }
+
+    func perform(_ command: MenuCommand) {
+        guard canPerform(command) else { return }
+        switch command {
+        case .newFolder: showNewFolder = true
+        case .open: openItems(selectedItems)
+        case .connectToServer: showConnectToServer = true
+        case .moveToTrash: moveToTrash(selectedItems)
+        case .selectAll: selectedItems = Set(displayItems.map(\.id))
+        case .refresh: refreshNow()
+        case .toggleHiddenFiles: toggleHiddenFiles()
+        case .showAsGallery: setViewMode(.thumbnails)
+        case .showAsList: setViewMode(.list)
+        case .goBack: goBack()
+        case .goForward: goForward()
+        case .goToParent: navigateToParent()
+        case .save, .find: break // Not up to the pane.
+        }
+    }
+
+    // MARK: - View options
 
     func toggleHiddenFiles() {
         showHiddenFiles.toggle()

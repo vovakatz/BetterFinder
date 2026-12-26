@@ -82,6 +82,7 @@ struct ContentView: View {
     @State private var dualPaneSplitFraction: Double = 0.5
     @State private var secondFileListVM = FileListViewModel()
     @State private var activePaneIsSecond: Bool = false
+    @State private var searchKeyboardRequest = 0
     @State private var bottomPanelHeight: CGFloat?
     @State private var centerPanelHeight: CGFloat = 0
     @State private var totalWidth: CGFloat = NSScreen.main?.frame.width ?? 1200
@@ -248,7 +249,7 @@ struct ContentView: View {
                 SearchBarView(text: Binding(
                     get: { activeVM.searchText },
                     set: { activeVM.searchText = $0 }
-                ))
+                ), keyboardRequest: searchKeyboardRequest)
                     .frame(width: 280)
                     .padding(.horizontal, 8)
             }
@@ -286,7 +287,11 @@ struct ContentView: View {
             fileListVM.hostWindow = window
             secondFileListVM.hostWindow = window
             if let window { WindowResponder.attach(to: window) }
+            updateMenuTarget()
         })
+        .onChange(of: ObjectIdentifier(activeVM)) { updateMenuTarget() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in updateMenuTarget() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in updateMenuTarget() }
         .environment(ClipboardService.shared)
         .task {
             fileListVM.clipboardService = .shared
@@ -299,19 +304,16 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: MenuCommand.notification)) { notification in
             // Every window gets this. Only the one in front should respond.
             guard fileListVM.hostWindow?.isKeyWindow == true, let command = notification.object as? MenuCommand else { return }
-            switch command {
-            case .connectToServer:
-                activeVM.showConnectToServer = true
-            case .moveToTrash:
-                if !activeVM.selectedItems.isEmpty { activeVM.moveToTrash(activeVM.selectedItems) }
-            case .selectAll:
-                activeVM.selectedItems = Set(activeVM.displayItems.map(\.id))
-            case .refresh:
-                activeVM.refreshNow()
+            if case .find = command {
+                searchKeyboardRequest += 1
+            } else {
+                activeVM.perform(command)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { notification in
-            if let window = notification.object as? NSWindow, window === fileListVM.hostWindow { terminals.end() }
+            guard let window = notification.object as? NSWindow, window === fileListVM.hostWindow else { return }
+            terminals.end()
+            clearMenuTarget()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             fileListVM.retryIfNetworkDenied()
@@ -323,6 +325,19 @@ struct ContentView: View {
             guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue else { return }
             activeVM.navigate(to: url)
         }
+    }
+
+    private func updateMenuTarget() {
+        if fileListVM.hostWindow?.isKeyWindow == true {
+            MenuTarget.shared.pane = activeVM
+        } else {
+            clearMenuTarget()
+        }
+    }
+
+    private func clearMenuTarget() {
+        let pane = MenuTarget.shared.pane
+        if pane === fileListVM || pane === secondFileListVM { MenuTarget.shared.pane = nil }
     }
 
     private func matchingSidebarURL(for url: URL) -> URL? {

@@ -15,7 +15,7 @@ xcodebuild build -project BetterFinder.xcodeproj -scheme BetterFinder -configura
 xcodebuild build -project BetterFinder.xcodeproj -scheme BetterFinder -configuration Release -quiet
 ```
 
-`Tests/run.sh` checks the copy/move logic (`TransferPlanner`, `FileOperationService`, `FileCopier`), deleting (`ItemDeleter`, `FileLock`), compressing (`Archiver`), copying and pasting (`ClipboardService`), the preview editor's file handling (`EditedFile`) and colors (`SyntaxHighlighter`), quitting (`QuitPrompt`), git (`GitService`, `ProcessRunner`, `LoginShell`), the System Monitor's figures (`SystemMonitorService`), tags (`TagService`, `TagAttribute`), typing into the Terminal (`ShellPrompt`), ending its shell (`ShellProcess`), typing passwords to tools (`PasswordPrompt`), selecting in gallery view (`GridSelection`), noticing changes to open folders, the apps in Open With (`OpenWith`), navigation, creating, renaming, the Network list and network sign-in (`FileListViewModel`). It builds everything except the views and terminal. Nothing else has tests. No linter is configured.
+`Tests/run.sh` checks the copy/move logic (`TransferPlanner`, `FileOperationService`, `FileCopier`), deleting (`ItemDeleter`, `FileLock`), compressing (`Archiver`), copying and pasting (`ClipboardService`), the preview editor's file handling (`EditedFile`) and colors (`SyntaxHighlighter`), quitting (`QuitPrompt`), git (`GitService`, `ProcessRunner`, `LoginShell`), the System Monitor's figures (`SystemMonitorService`), tags (`TagService`, `TagAttribute`), typing into the Terminal (`ShellPrompt`), ending its shell (`ShellProcess`), typing passwords to tools (`PasswordPrompt`), selecting in gallery view (`GridSelection`), noticing changes to open folders, the apps in Open With (`OpenWith`), the menu bar's commands (`MenuCommand`), navigation, creating, renaming, the Network list and network sign-in (`FileListViewModel`). It builds everything except the views and terminal. Nothing else has tests. No linter is configured.
 
 ## Architecture
 
@@ -42,7 +42,7 @@ HSplitView
 
 **Widgets** are swappable panels (defined by `WidgetType` enum): Terminal, Preview (QuickLook), Info, Git, Images, Clipboard, System Monitor. Each rendered via `WidgetSlotView`.
 
-**Data flow:** `ContentView` owns layout state. Each pane gets its own `FileListViewModel`. All windows share one `ClipboardService`, which follows the system clipboard and is injected via SwiftUI environment. Use `.onCommand` for Copy and Cut: `.onCopyCommand` writes to the clipboard again afterwards. The file list keeps the keyboard while a folder loads and gets it back after a click in the sidebar (`takeKeyboard()`). Menu bar commands reach the active pane of the front window through `MenuCommand`. Directory changes are monitored in real-time using `DispatchSourceFileSystemObject`.
+**Data flow:** `ContentView` owns layout state. Each pane gets its own `FileListViewModel`. All windows share one `ClipboardService`, which follows the system clipboard and is injected via SwiftUI environment. Use `.onCommand` for Copy and Cut: `.onCopyCommand` writes to the clipboard again afterwards. The file list keeps the keyboard while a folder loads and gets it back after a click in the sidebar (`takeKeyboard()`). Menu bar commands reach the active pane of the front window through `MenuCommand`, and `MenuTarget` tells the menus about that pane. Directory changes are monitored in real-time using `DispatchSourceFileSystemObject`.
 
 ## Dependencies
 

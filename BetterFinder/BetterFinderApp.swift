@@ -10,37 +10,75 @@ struct BetterFinderApp: App {
             ContentView()
         }
         .defaultSize(width: 1000, height: 650)
-        .commands {
-            CommandGroup(after: .newItem) {
-                Button("Connect to Server...") {
-                    MenuCommand.connectToServer.send()
-                }
-                .keyboardShortcut("k", modifiers: .command)
-            }
-            CommandGroup(after: .pasteboard) {
-                Button("Move to Trash") {
-                    // While typing, the shortcut deletes text instead of files.
-                    if MenuCommand.isTyping {
-                        NSApp.sendAction(#selector(NSResponder.deleteToBeginningOfLine(_:)), to: nil, from: nil)
-                    } else {
-                        MenuCommand.moveToTrash.send()
-                    }
-                }
-                .keyboardShortcut(.delete, modifiers: .command)
-            }
-            CommandGroup(replacing: .textEditing) {}
-            CommandGroup(before: .toolbar) {
-                Button("Refresh") {
-                    MenuCommand.refresh.send()
-                }
-                .keyboardShortcut("r", modifiers: .command)
-                Divider()
-            }
-        }
+        .commands { MenuBar() }
 
         Settings {
             SettingsView()
         }
+    }
+}
+
+private struct MenuBar: Commands {
+    private var pane: FileListViewModel? { MenuTarget.shared.pane }
+
+    var body: some Commands {
+        CommandGroup(after: .newItem) {
+            Button("New Folder") { MenuCommand.newFolder.send() }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
+                .disabled(!can(.newFolder))
+            // Never disabled, since the shortcut also works while typing.
+            Button("Open") {
+                MenuCommand.open.send(orWhileTyping: #selector(NSResponder.moveToEndOfDocument(_:)))
+            }
+            .keyboardShortcut(.downArrow, modifiers: .command)
+            Button("Connect to Server...") { MenuCommand.connectToServer.send() }
+                .keyboardShortcut("k", modifiers: .command)
+            Divider()
+            Button("Save") { MenuCommand.save.send() }
+                .keyboardShortcut("s", modifiers: .command)
+        }
+        CommandGroup(after: .pasteboard) {
+            Button("Move to Trash") {
+                MenuCommand.moveToTrash.send(orWhileTyping: #selector(NSResponder.deleteToBeginningOfLine(_:)))
+            }
+            .keyboardShortcut(.delete, modifiers: .command)
+        }
+        CommandGroup(replacing: .textEditing) {
+            Button("Find") { MenuCommand.find.send() }
+                .keyboardShortcut("f", modifiers: .command)
+        }
+        CommandGroup(before: .toolbar) {
+            Toggle("Gallery View", isOn: isShowing(.thumbnails, command: .showAsGallery))
+                .keyboardShortcut("1", modifiers: .command)
+            Toggle("List View", isOn: isShowing(.list, command: .showAsList))
+                .keyboardShortcut("2", modifiers: .command)
+            Divider()
+            Button(pane?.showHiddenFiles == true ? "Hide Hidden Files" : "Show Hidden Files") {
+                MenuCommand.toggleHiddenFiles.send()
+            }
+            .keyboardShortcut(".", modifiers: [.command, .shift])
+            Button("Refresh") { MenuCommand.refresh.send() }
+                .keyboardShortcut("r", modifiers: .command)
+            Divider()
+        }
+        CommandMenu("Go") {
+            Button("Back") { MenuCommand.goBack.send() }
+                .keyboardShortcut("[", modifiers: .command)
+                .disabled(!can(.goBack))
+            Button("Forward") { MenuCommand.goForward.send() }
+                .keyboardShortcut("]", modifiers: .command)
+                .disabled(!can(.goForward))
+            Button("Enclosing Folder") {
+                MenuCommand.goToParent.send(orWhileTyping: #selector(NSResponder.moveToBeginningOfDocument(_:)))
+            }
+            .keyboardShortcut(.upArrow, modifiers: .command)
+        }
+    }
+
+    private func can(_ command: MenuCommand) -> Bool { pane?.canPerform(command) == true }
+
+    private func isShowing(_ mode: ViewMode, command: MenuCommand) -> Binding<Bool> {
+        Binding(get: { pane?.viewMode == mode }, set: { _ in command.send() })
     }
 }
 
@@ -85,24 +123,5 @@ final class WindowResponder: NSResponder, NSMenuItemValidation {
 
     func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
         !MenuCommand.isTyping
-    }
-}
-
-/// A menu bar command for the active pane of the window in front.
-///
-/// Sent to every window, which checks whether it's in front. A `FocusedValue`
-/// would be simpler, but it's nil when the menu's actions run.
-enum MenuCommand {
-    case connectToServer, moveToTrash, selectAll, refresh
-
-    static let notification = Notification.Name("menuCommand")
-
-    func send() {
-        NotificationCenter.default.post(name: Self.notification, object: self)
-    }
-
-    /// True if the keyboard is in a text field, an editor or the terminal.
-    static var isTyping: Bool {
-        NSApp.keyWindow?.firstResponder is NSTextInputClient
     }
 }

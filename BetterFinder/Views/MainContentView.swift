@@ -5,8 +5,6 @@ struct MainContentView: View, Equatable {
     var isActive: Bool = true
     var onActivate: (() -> Void)?
 
-    @State private var showNewFolderSheet = false
-    @State private var showNewFileSheet = false
     @FocusState private var hasFocus: Bool
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
@@ -24,8 +22,8 @@ struct MainContentView: View, Equatable {
                 canGoForward: vm.canGoForward,
                 onGoBack: { viewModel.goBack() },
                 onGoForward: { viewModel.goForward() },
-                onNewFolder: { showNewFolderSheet = true },
-                onNewFile: { showNewFileSheet = true },
+                onNewFolder: { vm.showNewFolder = true },
+                onNewFile: { vm.showNewFile = true },
                 canCreateItems: vm.isShowingFolder,
                 viewMode: Binding(
                     get: { viewModel.viewMode },
@@ -45,11 +43,7 @@ struct MainContentView: View, Equatable {
             )
             Divider()
 
-            StableFileList(
-                viewModel: viewModel,
-                showNewFolderSheet: $showNewFolderSheet,
-                showNewFileSheet: $showNewFileSheet
-            )
+            StableFileList(viewModel: viewModel)
         }
         .overlay(alignment: .top) {
             if isActive {
@@ -85,8 +79,6 @@ struct MainContentView: View, Equatable {
 /// properties (displayItems, isLoading, etc.) trigger body re-evaluation.
 private struct StableFileList: View, Equatable {
     var viewModel: FileListViewModel
-    @Binding var showNewFolderSheet: Bool
-    @Binding var showNewFileSheet: Bool
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.viewModel === rhs.viewModel
@@ -169,8 +161,14 @@ private struct StableFileList: View, Equatable {
             currentFolderURL: viewModel.currentURL,
             isShowingFolder: viewModel.isShowingFolder,
             selection: selectionBinding,
-            showNewFolderSheet: $showNewFolderSheet,
-            showNewFileSheet: $showNewFileSheet,
+            showNewFolderSheet: Binding(
+                get: { viewModel.showNewFolder },
+                set: { viewModel.showNewFolder = $0 }
+            ),
+            showNewFileSheet: Binding(
+                get: { viewModel.showNewFile },
+                set: { viewModel.showNewFile = $0 }
+            ),
             tagQueryEmptyStateName: {
                 if case .tagQuery(let tag) = viewModel.mode {
                     return tag.name

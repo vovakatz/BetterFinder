@@ -113,6 +113,11 @@ struct PreviewWidgetView: View {
             startPolling()
         }
         .onChange(of: fileModDate) { _, _ in loadPreviewAsync() }
+        .onReceive(NotificationCenter.default.publisher(for: MenuCommand.notification)) { notification in
+            guard case .save? = notification.object as? MenuCommand, window.value?.isKeyWindow == true,
+                  let editedFile, editedFile.hasChanges else { return }
+            save(editedFile)
+        }
     }
 
     private final class WindowReference {

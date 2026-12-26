@@ -159,6 +159,15 @@ BetterFinder includes seven swappable widget panels that can be placed in the ri
 - **Cmd+V** — Paste
 - **Cmd+A** — Select All
 - **Cmd+Delete** — Move to Trash
+- **Cmd+[ / Cmd+]** — Back / Forward
+- **Cmd+Up** — Enclosing Folder
+- **Cmd+Down** — Open
+- **Shift+Cmd+N** — New Folder
+- **Cmd+F** — Find
+- **Cmd+R** — Refresh
+- **Shift+Cmd+Period** — Show or hide hidden files
+- **Cmd+1 / Cmd+2** — Gallery view / List view
+- **Cmd+S** — Save in Preview
 - **Cmd+K** — Connect to Server
 - **Return** — Open selected item
 - **Escape** — Cancel rename

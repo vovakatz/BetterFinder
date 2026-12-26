@@ -96,6 +96,7 @@ Each pane has its own navigation toolbar with these controls (left to right):
 - **Double-click a folder** in the file list to navigate into it.
 - **Press Return** with a folder selected to navigate into it.
 - **Click a sidebar item** to navigate the active pane to that location.
+- **Use the Go menu**: Back (Cmd+[), Forward (Cmd+]) and Enclosing Folder (Cmd+Up), which goes up one level.
 - **Expand folders inline** by clicking the disclosure triangle (see [Browsing Files](#browsing-files)).
 
 ### Network Path Breadcrumbs
@@ -108,7 +109,7 @@ When you are browsing inside a mounted network share, the breadcrumb bar shows t
 
 ### View Modes
 
-Switch between two view modes using the buttons on the right side of each pane's toolbar:
+Switch between two view modes using the buttons on the right side of each pane's toolbar, or **View > Gallery View** (Cmd+1) and **View > List View** (Cmd+2):
 
 **List View** (`list.dash` icon):
 - Traditional column-based file list with Name, Date Modified, Size, and Kind columns.
@@ -132,7 +133,7 @@ Expanded folders are monitored for changes in real time, just like the current d
 
 ### Hidden Files
 
-Click the eye icon in the pane toolbar to toggle hidden file visibility:
+Click the eye icon in the pane toolbar, or press Shift+Cmd+Period, to toggle hidden file visibility:
 - **Eye icon** (visible) — hidden files are shown; icon is accent-colored
 - **Eye-slash icon** (hidden) — hidden files are filtered out
 
@@ -201,7 +202,7 @@ Two buttons on the right side of each pane's toolbar:
 - **New File** (`doc.badge.plus` icon) — opens a sheet where you type the filename and click **Create** (or press Return).
 - **New Folder** (`folder.badge.plus` icon) — opens a sheet where you type the folder name and click **Create** (or press Return).
 
-You can also right-click the background of the file list to access **New Folder...** and **New File...** from the context menu.
+You can also right-click the background of the file list to access **New Folder...** and **New File...** from the context menu, or press Shift+Cmd+N for a new folder.
 
 While a pane shows a tag or the Network list, there's no folder for new items, so these are turned off, along with **Paste**, **Compress** and dropping files on the list.
 
@@ -284,7 +285,7 @@ Right-click a file and choose **Copy Path/Reference** for these options:
 
 ## Search
 
-The search bar is located in the macOS window toolbar (top of the window). It always applies to the active pane.
+The search bar is located in the macOS window toolbar (top of the window). Press Cmd+F to move the keyboard to it. It always applies to the active pane.
 
 ### Basic Search
 
@@ -509,7 +510,7 @@ Previews the selected file inline within the widget.
 **Text Editing:**
 - Text files are displayed in a fully editable text editor with a monospaced font.
 - A **Save** button appears in the widget header. It turns accent-colored when you have unsaved changes.
-- Click **Save** to write your changes back to the file.
+- Click **Save** or press Cmd+S to write your changes back to the file.
 - Files larger than 100 KB display a "File too large to edit" message instead.
 - Unsaved changes are lost when you select a different file.
 
@@ -647,10 +648,20 @@ Monitoring starts when the widget appears and stops automatically when it is hid
 | Cmd+V | Paste items into current directory |
 | Cmd+A | Select all items in the active pane |
 | Cmd+Delete | Move selected items to Trash |
+| Cmd+[ and Cmd+] | Go back and forward |
+| Cmd+Up | Go to the enclosing folder |
+| Cmd+Down | Open selected items |
+| Shift+Cmd+N | New folder |
+| Cmd+F | Search |
+| Shift+Cmd+Period | Show or hide hidden files |
+| Cmd+1, Cmd+2 | Gallery view, list view |
+| Cmd+S | Save the file being edited in Preview |
 | Cmd+K | Connect to Server |
 | Cmd+R | Refresh the active pane |
 | Arrow keys | Move the selection. Hold Shift to extend it |
 | Return | Open selected items (navigate into folder or open files) |
+
+While you type, Cmd+Up, Cmd+Down and Cmd+Delete act on the text, as in other apps.
 
 ### In Rename Mode
 

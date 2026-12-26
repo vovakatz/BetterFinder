@@ -217,8 +217,14 @@ static void postKey(NSString *name, NSEventModifierFlags flags) {
     NSString *characters = named[name] ? named[name][0] : name;
     unsigned short keyCode = named[name] ? [named[name][1] unsignedShortValue] : 0;
     NSWindow *window = mainWindow();
-    // Menu shortcuts only recognise Delete in an event made from its key code.
-    if ([name isEqual:@"delete"]) {
+    // Menu shortcuts only recognise some keys in an event made from the key code,
+    // which also has the character that the keyboard would send with Shift.
+    NSDictionary<NSString *, NSNumber *> *codes = @{@"[": @33, @"]": @30, @".": @47, @"1": @18, @"2": @19,
+                                                 @"n": @45, @"f": @3, @"s": @1, @"z": @6};
+    if (flags & NSEventModifierFlagCommand && codes[name]) keyCode = codes[name].unsignedShortValue;
+    BOOL isArrow = [@[@"up", @"down", @"left", @"right"] containsObject:name];
+    if (isArrow) flags |= NSEventModifierFlagFunction | NSEventModifierFlagNumericPad;
+    if ([name isEqual:@"delete"] || (flags & NSEventModifierFlagCommand && (isArrow || codes[name]))) {
         for (NSNumber *down in @[@YES, @NO]) {
             CGEventRef event = CGEventCreateKeyboardEvent(NULL, keyCode, down.boolValue);
             CGEventSetFlags(event, (CGEventFlags)flags);
@@ -624,10 +630,16 @@ static void runStep(NSString *line) {
     } else if ([command isEqual:@"menubar"]) {
         NSMenu *menu = nil;
         for (NSMenuItem *item in NSApp.mainMenu.itemArray) if ([item.submenu.title isEqual:rest]) menu = item.submenu;
+        // What opening it does to titles and check marks. Really opening it takes
+        // the focus away from the app. View's items from macOS, such as Enter
+        // Full Screen, may be missing here.
+        if ([menu.delegate respondsToSelector:@selector(menuNeedsUpdate:)]) [menu.delegate menuNeedsUpdate:menu];
+        if ([menu.delegate respondsToSelector:@selector(menuWillOpen:)]) [menu.delegate menuWillOpen:menu];
         [menu update];
         for (NSMenuItem *item in menu.itemArray) {
-            if (!item.isSeparatorItem && !item.isHidden) logLine(@"menubar: %@%@ [%@]", item.title, item.isEnabled ? @"" : @" (disabled)", item.keyEquivalent);
+            if (!item.isSeparatorItem && !item.isHidden) logLine(@"menubar: %@%@%@ [%@]", item.state == NSControlStateValueOn ? @"✓ " : @"", item.title, item.isEnabled ? @"" : @" (disabled)", item.keyEquivalent);
         }
+        if ([menu.delegate respondsToSelector:@selector(menuDidClose:)]) [menu.delegate menuDidClose:menu];
     } else if ([command isEqual:@"mainmenu"]) {
         if (!chooseMenuItem(NSApp.mainMenu, rest)) logLine(@"WARNING: no menu bar item titled \"%@\"", rest);
     } else if ([command isEqual:@"usewindow"]) {
