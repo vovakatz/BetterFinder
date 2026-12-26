@@ -15,7 +15,7 @@ xcodebuild build -project BetterFinder.xcodeproj -scheme BetterFinder -configura
 xcodebuild build -project BetterFinder.xcodeproj -scheme BetterFinder -configuration Release -quiet
 ```
 
-`Tests/run.sh` checks the copy/move logic (`TransferPlanner`, `FileOperationService`, `FileCopier`), deleting (`ItemDeleter`, `FileLock`), compressing (`Archiver`), copying and pasting (`ClipboardService`), the preview editor's file handling (`EditedFile`) and colors (`SyntaxHighlighter`), quitting (`QuitPrompt`), git (`GitService`, `ProcessRunner`), the System Monitor's figures (`SystemMonitorService`), tags (`TagService`), typing into the Terminal (`ShellPrompt`), typing passwords to tools (`PasswordPrompt`), selecting in gallery view (`GridSelection`), noticing changes to open folders, navigation, creating, renaming, the Network list and network sign-in (`FileListViewModel`). It builds everything except the views and terminal. Nothing else has tests. No linter is configured.
+`Tests/run.sh` checks the copy/move logic (`TransferPlanner`, `FileOperationService`, `FileCopier`), deleting (`ItemDeleter`, `FileLock`), compressing (`Archiver`), copying and pasting (`ClipboardService`), the preview editor's file handling (`EditedFile`) and colors (`SyntaxHighlighter`), quitting (`QuitPrompt`), git (`GitService`, `ProcessRunner`, `LoginShell`), the System Monitor's figures (`SystemMonitorService`), tags (`TagService`), typing into the Terminal (`ShellPrompt`), typing passwords to tools (`PasswordPrompt`), selecting in gallery view (`GridSelection`), noticing changes to open folders, navigation, creating, renaming, the Network list and network sign-in (`FileListViewModel`). It builds everything except the views and terminal. Nothing else has tests. No linter is configured.
 
 ## Architecture
 
@@ -36,7 +36,7 @@ HSplitView
 
 - **Models/** — Data types: `FileItem`, `NavigationState`, `SidebarItem`, `WidgetType`, `SortCriteria`, `NetworkItem`, `TerminalTheme`
 - **ViewModels/** — `FileListViewModel` (core: file browsing, selection, file ops, directory monitoring, search) and `SidebarViewModel` (favorites, volumes)
-- **Services/** — System integrations: `FileSystemService`, `NetworkService` (Bonjour/SMB), `NetworkSession` (a pane's sign-ins and known passwords), `GitService`, `SystemMonitorService`, `ClipboardService`, `TerminalSession`, `VolumeService`, `ProcessRunner` (runs CLI tools; use it instead of `Process`), `PasswordPrompt` (runs a tool that needs a password; never put one in arguments)
+- **Services/** — System integrations: `FileSystemService`, `NetworkService` (Bonjour/SMB), `NetworkSession` (a pane's sign-ins and known passwords), `GitService`, `SystemMonitorService`, `ClipboardService`, `TerminalSession`, `VolumeService`, `ProcessRunner` (runs CLI tools; use it instead of `Process`), `LoginShell` (the user's `PATH`, for tools that run others), `PasswordPrompt` (runs a tool that needs a password; never put one in arguments)
 - **Views/** — SwiftUI views organized by feature (file list, sidebar, toolbar, widgets, network sheets)
 - **Extensions/** — Helpers on `URL`, `Date`, `Int64`
 

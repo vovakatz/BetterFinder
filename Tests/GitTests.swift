@@ -263,4 +263,73 @@ func runGitTests() async {
         check(git.unstagedEntries.map { $0.status.rawValue + $0.path } == ["Tfirst.txt"], "replaced by a link: listed \(git.unstagedEntries)")
         check(git.stagedEntries.map { $0.status.rawValue + $0.path } == ["Tother"], "replaced by a link: staged \(git.stagedEntries)")
     }
+
+    await test("PATH of the login shell") { box in
+        /// Stands in for a shell. It gets the same arguments, the command last.
+        @MainActor func shell(_ name: String, _ script: String) throws -> String {
+            let url = try box.file(name, "#!/bin/sh\nfor command; do :; done\n" + script + "\n")
+            try box.chmod(name, 0o755)
+            return url.path
+        }
+        @MainActor func read(_ shell: String, timeout: TimeInterval = 5) async -> (path: String?, seconds: TimeInterval) {
+            let start = Date.now
+            let path = await LoginShell.readPath(from: shell, timeout: timeout)
+            return (path, Date.now.timeIntervalSince(start))
+        }
+        let quiet = await read(try shell("quiet", #"PATH=/quiet/bin:/usr/bin; export PATH; eval "$command""#))
+        check(quiet.path == "/quiet/bin:/usr/bin", "shell: PATH \(quiet)")
+        let chatty = await read(try shell("chatty", #"echo "Welcome! PATH=/wrong"; echo oops >&2; PATH=/right; export PATH; eval "$command"; echo Bye"#))
+        check(chatty.path == "/right", "shell: not what else it prints \(chatty)")
+        // Keeps the output open, as a program started in the background does.
+        let daemon = await read(try shell("daemon", #"sleep 8 & PATH=/daemon; export PATH; eval "$command""#))
+        check(daemon.path == "/daemon" && daemon.seconds < 3, "shell: doesn't wait for background programs \(daemon)")
+        let stuck = await read(try shell("stuck", "sleep 30"), timeout: 0.5)
+        check(stuck.path == nil && stuck.seconds < 2, "shell: gives up on one that's stuck \(stuck)")
+        let waiting = await read(try shell("waiting", #"read answer; PATH=/answered; export PATH; eval "$command""#), timeout: 3)
+        check(waiting.path == "/answered" && waiting.seconds < 2, "shell: a question gets no answer \(waiting)")
+        // Such as one that starts tmux when it's interactive.
+        let picky = await read(try shell("picky", #"for option; do [ "$option" = -i ] && exit 1; done; PATH=/picky; export PATH; eval "$command""#))
+        check(picky.path == "/picky", "shell: tries without -i \(picky)")
+        let missing = await read("/no/such/shell")
+        check(missing.path == nil, "shell: missing")
+
+        // Real ones, with settings of their own instead of the user's.
+        try box.file("home/.zprofile", "export PATH=\"/from/zprofile:$PATH\""); try box.file("home/.zshrc", "path+=(/from/zshrc)")
+        try box.file("home/.bash_profile", "export PATH=\"/from/bash:$PATH\"")
+        let home = String(cString: getenv("HOME"))
+        setenv("ZDOTDIR", box.url("home").path, 1); setenv("HOME", box.url("home").path, 1)
+        let zsh = await read("/bin/zsh"), bash = await read("/bin/bash"), tcsh = await read("/bin/tcsh")
+        unsetenv("ZDOTDIR"); setenv("HOME", home, 1)
+        let folders = zsh.path?.split(separator: ":") ?? []
+        check(folders.contains("/from/zprofile") && folders.contains("/from/zshrc") && folders.contains("/usr/bin"), "shell: zsh \(zsh)")
+        check(bash.path?.hasPrefix("/from/bash:") == true, "shell: bash \(bash)")
+        check(tcsh.path?.contains("/usr/bin") == true, "shell: tcsh, which takes other options \(tcsh)")
+    }
+
+    await test("git hook with a tool from the user's PATH") { box in
+        let repo = try await makeRepo(box, "hook")
+        let tool = try box.file("tools/bf-hook-tool", "#!/bin/sh\necho ok > ran\n")
+        try box.chmod("tools/bf-hook-tool", 0o755)
+        _ = await sh("printf '#!/bin/sh\nbf-hook-tool\n' > .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit && echo b > b && git add b", in: repo)
+        let git = GitService()
+        var failures: [String] = []
+        git.onFailure = { failures.append($1) }
+        // What apps opened from Finder have.
+        let short = "/usr/bin:/bin:/usr/sbin:/sbin"
+        git.toolPath = { short }
+        await git.refresh(for: repo)
+        let without = await git.commit(message: "two")
+        check(!without && failures.first?.contains("not found") == true, "hook: tool is needed \(failures)")
+        git.toolPath = { short + ":" + tool.deletingLastPathComponent().path }
+        let with = await git.commit(message: "two")
+        check(with && box.read("hook/ran") == "ok\n", "hook: tool found \(failures)")
+
+        // Without being told, it's the login shell's.
+        _ = await sh("printf '#!/bin/sh\necho \"$PATH\" > path\n' > .git/hooks/pre-commit && echo c > c && git add c", in: repo)
+        let plain = GitService()
+        await plain.refresh(for: repo)
+        _ = await plain.commit(message: "three")
+        let used = box.read("hook/path") ?? "", expected = await LoginShell.path()
+        check(!expected.isEmpty && used.contains(expected), "hook: the login shell's PATH is used")
+    }
 }

@@ -55,6 +55,8 @@ class GitService {
     var isCommitting = false
     /// Called with a title and git's explanation when a command fails.
     @ObservationIgnored var onFailure: ((String, String) -> Void)?
+    /// Where git finds the tools that hooks and settings name. Tests replace it.
+    @ObservationIgnored var toolPath: () async -> String = { await LoginShell.path() }
     /// True while a repo's contents are loading.
     var isLoading = false
 
@@ -352,6 +354,6 @@ class GitService {
     }
 
     private func runGit(_ arguments: [String], at directory: URL) async -> ProcessResult {
-        await ProcessRunner.run("/usr/bin/git", arguments: arguments, currentDirectory: directory)
+        await ProcessRunner.run("/usr/bin/git", arguments: arguments, currentDirectory: directory, toolPath: toolPath())
     }
 }

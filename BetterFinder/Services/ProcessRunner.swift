@@ -9,22 +9,32 @@ struct ProcessResult: Sendable {
 /// Runs command-line tools in the background.
 nonisolated enum ProcessRunner {
     /// `exitCode` is -1 if the tool couldn't be started, and `stderr` says why.
+    ///
+    /// A tool that runs others needs `toolPath` from `LoginShell` to find them.
     static func run(
         _ path: String,
         arguments: [String],
-        currentDirectory: URL? = nil
+        currentDirectory: URL? = nil,
+        toolPath: String? = nil
     ) async -> ProcessResult {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
-                continuation.resume(returning: runBlocking(path, arguments: arguments, currentDirectory: currentDirectory))
+                continuation.resume(returning: runBlocking(
+                    path, arguments: arguments, currentDirectory: currentDirectory, toolPath: toolPath
+                ))
             }
         }
     }
 
-    private static func runBlocking(_ path: String, arguments: [String], currentDirectory: URL?) -> ProcessResult {
+    private static func runBlocking(
+        _ path: String, arguments: [String], currentDirectory: URL?, toolPath: String?
+    ) -> ProcessResult {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = arguments
+        if let toolPath {
+            process.environment = ProcessInfo.processInfo.environment.merging(["PATH": toolPath]) { $1 }
+        }
         if let currentDirectory {
             // `Process` throws an Objective-C exception, which Swift can't
             // catch, when given a non-file URL such as network://.
