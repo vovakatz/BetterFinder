@@ -153,6 +153,7 @@ struct FileOperationService: Sendable {
         case leftoverOldItem(hiddenName: String)
         case oldItemNotRestored(hiddenName: String, reason: String)
         case nameHasSlash
+        case nameIsBlank
         case reservedName(String)
         case changedDuringMove(names: [String])
 
@@ -160,6 +161,8 @@ struct FileOperationService: Sendable {
             switch self {
             case .nameHasSlash:
                 return "A name can’t contain a slash (/)."
+            case .nameIsBlank:
+                return "A name can’t be empty or only spaces."
             case .reservedName(let name):
                 return "“\(name)” is reserved by the system."
             case .destinationInsideSource:
@@ -169,9 +172,7 @@ struct FileOperationService: Sendable {
             case .replacesSource(let name):
                 return "“\(name)” can't be replaced, because it is or contains the item being transferred."
             case .changedDuringMove(let names):
-                let shown = names.prefix(3).map { "“\($0)”" }.joined(separator: ", ")
-                let more = names.count > 3 ? " and \(names.count - 3) more" : ""
-                return "It was copied, but these were added or changed during the move, so they were kept in the original place: \(shown)\(more)."
+                return "It was copied, but these were added or changed during the move, so they were kept in the original place: \(names.quotedList)."
             case .leftoverOldItem(let hiddenName):
                 return "The new item is in place, but the old one couldn't be deleted. It is hidden in the same folder as “\(hiddenName)”."
             case .oldItemNotRestored(let hiddenName, let reason):
@@ -180,10 +181,15 @@ struct FileOperationService: Sendable {
         }
     }
 
-    /// Throws if a name typed by the user would lead to another folder.
+    /// Throws if a name typed by the user is blank or would lead to another folder.
     nonisolated static func checkName(_ name: String) throws {
+        if isBlank(name) { throw FileOperationError.nameIsBlank }
         if name.contains("/") { throw FileOperationError.nameHasSlash }
         if name == "." || name == ".." { throw FileOperationError.reservedName(name) }
+    }
+
+    nonisolated static func isBlank(_ name: String) -> Bool {
+        name.allSatisfy(\.isWhitespace)
     }
 
     /// Creates an empty file, or throws if anything already has that name.

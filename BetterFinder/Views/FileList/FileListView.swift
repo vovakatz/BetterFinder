@@ -52,6 +52,7 @@ struct FileListView: View {
     var onCreateFile: (String) -> Void = { _ in }
     var onRename: (URL, String) -> Void = { _, _ in }
     @Binding var showDeleteConfirmation: Bool
+    let deletePrompt: (title: String, message: String)
 
     var onZip: (Set<URL>) -> Void = { _ in }
     var onToggleTag: (FileTag, Set<URL>) -> Void = { _, _ in }
@@ -202,13 +203,13 @@ struct FileListView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .alert("Delete Permanently?", isPresented: $showDeleteConfirmation) {
+            .alert(deletePrompt.title, isPresented: $showDeleteConfirmation) {
                 Button("Delete", role: .destructive) {
                     onConfirmDelete()
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("This will permanently delete the selected item(s). This action cannot be undone.")
+                Text(deletePrompt.message)
             }
             .alert("Move Items?", isPresented: $showMoveConfirmation) {
                 Button("Move") { onConfirmMove() }
@@ -620,7 +621,7 @@ struct FileListView: View {
 
     /// Names a single item, and counts anything more so the alert stays short.
     private func itemsDescription(_ names: [String]) -> String {
-        names.count == 1 ? names[0] : "\(names.count) items"
+        names.count == 1 ? names[0] : names.count.itemCount
     }
 
     private func handleNameHover(_ hovering: Bool, for id: FileItem.ID) {
@@ -668,7 +669,7 @@ private struct NewItemSheet: View {
                 .textFieldStyle(.roundedBorder)
                 .focused($isFocused)
                 .onSubmit {
-                    if !name.isEmpty {
+                    if !FileOperationService.isBlank(name) {
                         onCreate(name)
                         dismiss()
                     }
@@ -684,7 +685,7 @@ private struct NewItemSheet: View {
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(name.isEmpty)
+                .disabled(FileOperationService.isBlank(name))
             }
         }
         .padding(20)

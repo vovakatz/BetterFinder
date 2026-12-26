@@ -86,7 +86,7 @@ struct ClipboardWidgetView: View {
             VStack(alignment: .leading, spacing: 1) {
                 let names = entry.urls.map(\.lastPathComponent).sorted()
                 let count = names.count
-                Text(count == 1 ? "1 item" : "\(count) items")
+                Text(count.itemCount)
                     .font(.system(size: 10, weight: .medium))
                 ForEach(names.prefix(3), id: \.self) { name in
                     Text(name)

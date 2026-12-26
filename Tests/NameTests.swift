@@ -74,4 +74,36 @@ func runNameTests() async {
         let dots = await alertsAfter(pane) { pane.renameItem(at: box.url("in/a"), to: "..a.txt") }
         check(dots.isEmpty && box.names("in") == ["..a.txt", "sub"], "name starting with dots: allowed")
     }
+
+    await test("blank names") { box in
+        try box.file("a")
+        let pane = await open(box)
+        for name in ["", " ", "  \t", "\n", "\u{a0}"] {
+            let folder = await alertsAfter(pane) { pane.createFolder(name: name) }
+            let file = await alertsAfter(pane) { pane.createFile(name: name) }
+            let rename = await alertsAfter(pane) { pane.renameItem(at: box.url("a"), to: name) }
+            check(folder.count == 1 && file.count == 1 && rename.count == 1, "blank name \(name.debugDescription): refused each time \(folder) \(file) \(rename)")
+        }
+        check(box.names("") == ["a"], "blank names: nothing created \(box.names(""))")
+        let spaces = await alertsAfter(pane) { pane.createFile(name: "a b") }
+        check(spaces.isEmpty && box.names("") == ["a", "a b"], "name with a space in it: allowed")
+    }
+
+    await test("asking before deleting for good") { box in
+        for name in ["a", "b", "c", "d", "e10", "e9"] { try box.file(name) }
+        let pane = await open(box)
+        @MainActor func prompt(_ names: [String]) -> String {
+            pane.requestDelete(Set(names.map { box.url($0) }))
+            return pane.deletePrompt.title + " " + pane.deletePrompt.message
+        }
+        check(prompt(["a"]) == "Delete “a” permanently? It will be deleted right away. You can’t undo this.", "delete prompt: one item \(prompt(["a"]))")
+        let two = prompt(["b", "a"])
+        check(two == "Delete 2 items permanently? “a” and “b” will be deleted right away. You can’t undo this.", "delete prompt: two items \(two)")
+        let all = prompt(["e10", "e9", "a", "b", "c", "d"])
+        check(all == "Delete 6 items permanently? “a”, “b”, “c” and 3 more will be deleted right away. You can’t undo this.", "delete prompt: many \(all)")
+    }
+
+    await test("counting items") { _ in
+        check([0, 1, 2, 1500].map(\.itemCount) == ["0 items", "1 item", "2 items", "\(1500.formatted()) items"], "count: \([0, 1, 2, 1500].map(\.itemCount))")
+    }
 }

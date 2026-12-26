@@ -119,6 +119,7 @@ final class FileListViewModel {
     var canPaste: Bool { isShowingFolder && clipboardService?.canPaste == true }
     var showDeleteConfirmation = false
     var itemsToDelete: Set<URL> = []
+    private(set) var deletePrompt = (title: "", message: "")
     /// The window that shows this pane's conflict prompts.
     @ObservationIgnored weak var hostWindow: NSWindow?
     @ObservationIgnored private var isResolvingConflicts = false
@@ -1019,7 +1020,12 @@ final class FileListViewModel {
     }
 
     func requestDelete(_ urls: Set<URL>) {
+        guard !urls.isEmpty else { return }
         itemsToDelete = urls
+        let names = urls.map(\.lastPathComponent).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        deletePrompt = names.count == 1
+            ? ("Delete \(names.quotedList) permanently?", "It will be deleted right away. You can’t undo this.")
+            : ("Delete \(names.count.itemCount) permanently?", "\(names.quotedList) will be deleted right away. You can’t undo this.")
         showDeleteConfirmation = true
     }
 
@@ -1256,8 +1262,7 @@ final class FileListViewModel {
             try TagService.shared.toggle(tag, on: Array(urls))
         } catch {
             let messages = (error as? TagWriteError)?.messages ?? [error.localizedDescription]
-            let title = messages.count == 1 ? "The tags of 1 item couldn’t be changed." : "The tags of \(messages.count) items couldn’t be changed."
-            ConflictPrompt.showErrors(messages, title: title, in: hostWindow)
+            ConflictPrompt.showErrors(messages, title: "The tags of \(messages.count.itemCount) couldn’t be changed.", in: hostWindow)
         }
         await refreshTags(for: urls)
     }

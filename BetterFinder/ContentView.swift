@@ -223,7 +223,7 @@ struct ContentView: View {
                     Image(systemName: "rectangle.split.2x1")
                         .foregroundStyle(showDualPane ? Color.accentColor : Color.secondary)
                 }
-                .help(showDualPane ? "Hide dual pane" : "SHow dual pane")
+                .help(showDualPane ? "Hide dual pane" : "Show dual pane")
                 
                 Button { layout.showLeftSidebar.toggle() } label: {
                     Image(systemName: "sidebar.left")

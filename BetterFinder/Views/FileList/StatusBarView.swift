@@ -20,7 +20,7 @@ struct StatusBarView: View {
     var body: some View {
         HStack {
             if selectionCount > 0 {
-                Text("\(selectionCount) items selected")
+                Text("\(selectionCount.itemCount) selected")
             }
             Spacer()
             Text(volumeStatusText)

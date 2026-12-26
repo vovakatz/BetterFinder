@@ -43,7 +43,7 @@ struct PreviewWidgetView: View {
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.top, 20)
                 } else if selectedURLs.count > 1 {
-                    Text("\(selectedURLs.count) items selected")
+                    Text("\(selectedURLs.count.itemCount) selected")
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .center)

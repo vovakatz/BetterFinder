@@ -262,7 +262,7 @@ Right-click a file and choose **Copy Path/Reference** for these options:
 ### Permanent Delete
 
 - Right-click > **Delete...**
-- A confirmation alert appears: *"This will permanently delete the selected item(s). This action cannot be undone."*
+- A confirmation alert says what will be deleted: the item's name, or how many items there are and the first few names. This can't be undone.
 - Click **Delete** to confirm or **Cancel** to abort.
 - This is irreversible — files are removed immediately.
 
