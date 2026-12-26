@@ -107,9 +107,11 @@ struct FileOperationResult: Sendable {
     let errors: [String]
     /// Items that couldn't be removed without an administrator.
     var needsPermission: [URL] = []
+    /// Items that couldn't be removed because they, or items in them, are locked.
+    var locked: [URL] = []
 
     var allSucceeded: Bool {
-        errors.isEmpty && needsPermission.isEmpty
+        errors.isEmpty && needsPermission.isEmpty && locked.isEmpty
     }
 }
 
@@ -354,12 +356,16 @@ struct FileOperationService: Sendable {
     nonisolated func remove(
         _ urls: [URL],
         operation: FileOperationProgress.Operation,
+        unlocking: Bool = false,
         isCancelled: @escaping @Sendable () -> Bool = { false },
         progress: @escaping @Sendable (FileOperationProgress) -> Void = { _ in }
     ) -> FileOperationResult {
         var completed: Set<URL> = []
         var errors: [String] = []
         var needsPermission: [URL] = []
+        var locked: [URL] = []
+        // What's in a folder can stay locked in the Trash.
+        let includesContents = operation != .trash
         var finishedCount = 0
         var lastReport = Date.distantPast
 
@@ -388,6 +394,8 @@ struct FileOperationService: Sendable {
             for url in urls {
                 if isCancelled() { break }
                 report(url.lastPathComponent)
+                let unlocked = unlocking ? FileLock.unlock(url, andContents: includesContents) : []
+                defer { FileLock.lockAgain(unlocked) }
                 do {
                     if operation == .trash {
                         try fileManager.trashItem(at: url, resultingItemURL: nil)
@@ -399,7 +407,11 @@ struct FileOperationService: Sendable {
                 } catch {
                     if isCancelled() { break }
                     if isPermissionError(error) {
-                        needsPermission.append(url)
+                        if !unlocking, FileLock.isLocked(url, orContents: includesContents) {
+                            locked.append(url)
+                        } else {
+                            needsPermission.append(url)
+                        }
                     } else {
                         errors.append(error.localizedDescription)
                     }
@@ -407,7 +419,7 @@ struct FileOperationService: Sendable {
                 finishedCount += 1
             }
         }
-        return FileOperationResult(completedSources: completed, errors: errors, needsPermission: needsPermission)
+        return FileOperationResult(completedSources: completed, errors: errors, needsPermission: needsPermission, locked: locked)
     }
 
     /// Hears about each item inside a folder being deleted, and can stop it.

@@ -91,6 +91,7 @@ final class FileOperationQueue {
     func enqueueRemoval(
         of urls: [URL],
         operation: FileOperationProgress.Operation,
+        unlocking: Bool = false,
         onFinish: @escaping (FileOperationResult) -> Void
     ) {
         guard !urls.isEmpty else { return }
@@ -99,7 +100,7 @@ final class FileOperationQueue {
             sources: urls,
             destination: nil,
             operation: operation,
-            run: { service.remove(urls, operation: operation, isCancelled: $0, progress: $1) },
+            run: { service.remove(urls, operation: operation, unlocking: unlocking, isCancelled: $0, progress: $1) },
             onFinish: onFinish
         ))
         startNextIfIdle()

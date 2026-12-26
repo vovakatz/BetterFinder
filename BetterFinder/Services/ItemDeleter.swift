@@ -1,21 +1,25 @@
 import AppKit
 
 /// Moves items to the Trash or deletes them in the background, then asks about
-/// any that need an administrator.
+/// any that are locked or need an administrator.
 @MainActor
 enum ItemDeleter {
-    /// `onRemoved` is called once the queued work is done, and again after each
-    /// item removed as an administrator.
+    /// `onRemoved` is called once the queued work is done, and again after
+    /// removing locked items, and each item that took an administrator.
     static func remove(
         _ urls: [URL],
         operation: FileOperationProgress.Operation,
+        unlocking: Bool = false,
         queue: FileOperationQueue,
         window: @escaping () -> NSWindow?,
         onRemoved: @escaping (Set<URL>) -> Void
     ) {
-        queue.enqueueRemoval(of: urls, operation: operation) { result in
+        queue.enqueueRemoval(of: urls, operation: operation, unlocking: unlocking) { result in
             onRemoved(result.completedSources)
             Task {
+                if !result.locked.isEmpty, await askAboutLocked(result.locked, operation: operation, in: window()) {
+                    remove(result.locked, operation: operation, unlocking: true, queue: queue, window: window, onRemoved: onRemoved)
+                }
                 var errors = result.errors
                 for (index, url) in result.needsPermission.enumerated() {
                     let remaining = result.needsPermission.count - index
@@ -31,6 +35,33 @@ enum ItemDeleter {
                 if !errors.isEmpty { ConflictPrompt.showErrors(errors, in: window()) }
             }
         }
+    }
+
+    // MARK: - Locked items
+
+    private static func askAboutLocked(_ urls: [URL], operation: FileOperationProgress.Operation, in window: NSWindow?) async -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        if urls.count == 1 {
+            let name = urls[0].lastPathComponent
+            alert.messageText = FileLock.isLocked(urls[0]) ? "“\(name)” is locked." : "“\(name)” contains locked items."
+        } else {
+            alert.messageText = "\(urls.count) of the items are locked."
+        }
+        let them = urls.count == 1 ? "it" : "them"
+        let remove: NSButton
+        if operation == .trash {
+            alert.informativeText = "Do you want to move \(them) to the Trash anyway?"
+            remove = alert.addButton(withTitle: "Move to Trash")
+        } else {
+            alert.informativeText = "Do you want to delete \(them) anyway?"
+            remove = alert.addButton(withTitle: "Delete")
+            remove.hasDestructiveAction = true
+            // So pressing Return by reflex can't delete anything.
+            remove.keyEquivalent = ""
+        }
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\u{1b}"
+        return await ConflictPrompt.show(alert, in: window) == .alertFirstButtonReturn
     }
 
     // MARK: - Permission prompt
@@ -78,13 +109,12 @@ enum ItemDeleter {
         _ url: URL,
         operation: FileOperationProgress.Operation
     ) async -> AdministratorResult {
-        let command: String
+        var destination: URL?
         if operation == .trash {
             let trash = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".Trash")
-            command = "mv \(shellQuote(url.path)) \(shellQuote(uniqueDestination(for: url, in: trash).path))"
-        } else {
-            command = "rm -rf \(shellQuote(url.path))"
+            destination = uniqueDestination(for: url, in: trash)
         }
+        let command = administratorCommand(for: url, movingTo: destination)
 
         // osascript, because NSAppleScript only works on the main thread and
         // would freeze the app until the password is entered.
@@ -96,6 +126,14 @@ enum ItemDeleter {
         if result.stderr.contains("(-128)") { return .cancelled }
         let reason = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
         return .failed("“\(url.lastPathComponent)” couldn’t be removed. \(reason)")
+    }
+
+    /// A shell command that deletes an item, or moves it to `destination`.
+    static func administratorCommand(for url: URL, movingTo destination: URL?) -> String {
+        guard let destination else { return "rm -rf \(shellQuote(url.path))" }
+        let move = "mv \(shellQuote(url.path)) \(shellQuote(destination.path))"
+        // Unlike `rm`, `mv` can't move a locked item, not even for an administrator.
+        return FileLock.isLocked(url) ? "chflags -h nouchg,nouappnd \(shellQuote(url.path)) && \(move)" : move
     }
 
     static func shellQuote(_ text: String) -> String {
