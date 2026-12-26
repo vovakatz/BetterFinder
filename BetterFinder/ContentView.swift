@@ -76,8 +76,6 @@ struct ContentView: View {
     @State private var sidebarVM = SidebarViewModel()
     @State private var sidebarSelection: URL? = AppSettings.shared.initialURL()
     @State private var layout = WindowLayout()
-    @State private var searchText: String = ""
-    @State private var searchDebounceTask: Task<Void, Never>?
     @State private var clipboardService = ClipboardService()
     @State private var fileOperationQueue = FileOperationQueue()
     @State private var showDualPane: Bool = false
@@ -233,38 +231,22 @@ struct ContentView: View {
                 
                 Spacer()
 
-                SearchBarView(text: $searchText)
+                SearchBarView(text: Binding(
+                    get: { activeVM.searchText },
+                    set: { activeVM.searchText = $0 }
+                ))
                     .frame(width: 280)
                     .padding(.horizontal, 8)
             }
         }
-        .onChange(of: searchText) { _, newValue in
-            searchDebounceTask?.cancel()
-            searchDebounceTask = Task {
-                try? await Task.sleep(for: .milliseconds(250))
-                guard !Task.isCancelled else { return }
-                activeVM.searchFilter = newValue
-            }
-        }
-        .onChange(of: fileListVM.currentURL) { _, _ in
-            if !activePaneIsSecond {
-                searchText = ""
-                fileListVM.searchFilter = ""
-            }
-        }
-        .onChange(of: secondFileListVM.currentURL) { _, _ in
-            if activePaneIsSecond && showDualPane {
-                searchText = ""
-                secondFileListVM.searchFilter = ""
-            }
-        }
         .onChange(of: activeVM.currentURL) { _, newURL in
             AppSettings.shared.lastLocationPath = newURL.path
-            sidebarSelection = matchingSidebarURL(for: newURL)
         }
+        // Also runs when the other pane becomes active.
         .onChange(of: activeVM.mode) { _, newMode in
-            if case .directory = newMode {
-                sidebarSelection = matchingSidebarURL(for: activeVM.currentURL)
+            switch newMode {
+            case .directory(let url): sidebarSelection = matchingSidebarURL(for: url)
+            case .tagQuery(let tag): sidebarSelection = TagSidebarURL.make(name: tag.name)
             }
         }
         .onChange(of: showDualPane) { _, isShowing in
@@ -277,10 +259,12 @@ struct ContentView: View {
         .onChange(of: sidebarSelection) { _, newURL in
             guard let url = newURL else { return }
             if let tagName = TagSidebarURL.tagName(from: url) {
+                // The selection also changes to match the pane, which mustn't reload it.
+                if case .tagQuery(let shown) = activeVM.mode, shown.name == tagName { return }
                 let known = TagService.shared.availableTags.first { $0.name == tagName }
                 let tag = known ?? FileTag(name: tagName, color: .none)
                 Task { @MainActor in activeVM.openTagQuery(tag) }
-            } else {
+            } else if !activeVM.isShowing(url) {
                 activeVM.navigate(to: url)
             }
         }

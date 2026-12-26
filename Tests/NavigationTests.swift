@@ -176,6 +176,38 @@ func runNavigationTests() async {
         check(selected() == ["keep"] && pane.selectionCount == 1, "disappear: deleted by another program")
     }
 
+    await test("search text") { box in
+        for name in ["a/one", "a/two", "b/three", "b/four"] { try box.file(name) }
+        let left = await open(box.url("a")), right = await open(box.url("b"))
+        @MainActor func search(_ text: String, in pane: FileListViewModel) async {
+            pane.searchText = text
+            for _ in 0..<100 where pane.searchFilter != text { try? await Task.sleep(for: .milliseconds(10)) }
+        }
+        await search("one", in: left)
+        check(names(left) == ["one"] && names(right) == ["four", "three"], "search: only in its own pane")
+        await search("thr", in: right)
+        await search("", in: right)
+        check(left.searchText == "one" && names(left) == ["one"], "search: clearing it in one pane leaves the other alone")
+        check(names(right) == ["four", "three"], "search: cleared")
+
+        left.searchText = "tw"
+        left.navigate(to: box.url("b"))
+        check(left.searchText.isEmpty && left.searchFilter.isEmpty, "search: gone after opening another folder")
+        await waitUntilLoaded(left)
+        try await Task.sleep(for: .milliseconds(300))
+        check(names(left) == ["four", "three"], "search: a search that hadn't started doesn't follow \(names(left))")
+    }
+
+    await test("already showing a location") { box in
+        try box.file("a/in-a"); try box.folder("b")
+        try FileManager.default.createSymbolicLink(at: box.url("link"), withDestinationURL: box.url("a"))
+        let pane = await open(box.url("a"))
+        check(pane.isShowing(box.url("a")) && pane.isShowing(box.url("link")), "showing: the open folder")
+        check(!pane.isShowing(box.url("b")), "showing: another folder")
+        pane.openTagQuery(tag)
+        check(!pane.isShowing(box.url("a")), "showing: not the folder under a tag view")
+    }
+
     await test("sorting") { box in
         try box.file("list/b.txt", "1"); try box.file("list/a10.md", "333"); try box.file("list/a2.txt", "22"); try box.folder("list/zfolder")
         let pane = await open(box.url("list"))

@@ -86,6 +86,21 @@ final class FileListViewModel {
         }
     }
 
+    /// What's in the search field while this pane is active. The list is
+    /// filtered once the user pauses.
+    var searchText = "" {
+        didSet {
+            guard searchText != oldValue else { return }
+            searchDebounceTask?.cancel()
+            searchDebounceTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled, let self else { return }
+                self.searchFilter = self.searchText
+            }
+        }
+    }
+    @ObservationIgnored private var searchDebounceTask: Task<Void, Never>?
+
     // Clipboard & delete state
     var clipboardService: ClipboardService?
     var fileOperationQueue: FileOperationQueue?
@@ -269,6 +284,9 @@ final class FileListViewModel {
         refreshDebounceTask?.cancel()
 
         mode = newMode
+        searchText = ""
+        searchDebounceTask?.cancel()
+        _searchFilter = ""
         selectedItems.removeAll()
         expandedFolders.removeAll()
         childItems.removeAll()
@@ -287,6 +305,14 @@ final class FileListViewModel {
             xattrObserver.stop()
             startTagQuery(tag)
         }
+    }
+
+    /// Whether the pane is already at this folder, however its path is written.
+    /// False in a tag view, which only remembers the folder it was opened from.
+    func isShowing(_ folder: URL) -> Bool {
+        if isTagView { return false }
+        guard folder.isFileURL, currentURL.isFileURL else { return folder == currentURL }
+        return folder.fullyResolvedPath == currentURL.fullyResolvedPath
     }
 
     func navigate(to url: URL) {
