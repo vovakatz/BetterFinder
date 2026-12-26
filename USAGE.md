@@ -37,7 +37,7 @@ When you first launch BetterFinder, the window opens at a default size of 1000 x
 - **Center Area** — the file browser with a toolbar, file list, and optional bottom panel
 - **Right Panel** — two stacked widget slots
 
-All panel visibility and sizing preferences are automatically saved and restored between sessions.
+The layout is saved automatically: which panels and panes are shown, their sizes, and the column widths. A new window starts with the layout that was changed last.
 
 ---
 
@@ -141,7 +141,7 @@ The file list reloads immediately when toggled.
 
 ### Column Resizing (List View)
 
-Drag the thin handles between column headers to resize columns. Each column has a minimum width (Name: 150 pt, Date: 60 pt, Size: 40 pt, Kind: 60 pt). Column widths scale proportionally when the pane is narrower than the total column width.
+Drag the thin handles between column headers to resize columns. The widths are saved, separately for each of the two panes. Each column has a minimum width (Name: 150 pt, Date: 60 pt, Size: 40 pt, Kind: 60 pt). Column widths scale proportionally when the pane is narrower than the total column width.
 
 ### Real-Time Updates
 
@@ -558,7 +558,7 @@ A full terminal emulator embedded in BetterFinder, powered by SwiftTerm.
 
 | Control | Location | Description |
 |---|---|---|
-| **Auto Sync** checkbox | Left side | When enabled, the terminal automatically runs `cd` to match the file browser's current directory whenever you navigate. Toggling it on immediately syncs to the current directory. |
+| **Auto Sync** checkbox | Left side | When enabled, the terminal automatically runs `cd` to match the file browser's current directory whenever you navigate. Toggling it on immediately syncs to the current directory. The setting is saved for each place that can show a terminal. |
 | **Theme picker** (palette icon) | Left side | Opens a dropdown of 9 built-in color themes. The active theme has a checkmark. Selecting a theme applies it immediately. |
 | **Clear** (trash icon) | Right side | Clears the terminal screen and everything that has scrolled away. A running command isn't interrupted. |
 

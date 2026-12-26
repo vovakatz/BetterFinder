@@ -75,21 +75,22 @@ struct ContentView: View {
     @State private var fileListVM = FileListViewModel()
     @State private var sidebarVM = SidebarViewModel()
     @State private var sidebarSelection: URL? = AppSettings.shared.initialURL()
-    @State private var layout = WindowLayout()
-    @State private var terminals = WindowTerminals()
+    @State private var layout: WindowLayout
+    @State private var terminals: WindowTerminals
     @State private var fileOperationQueue = FileOperationQueue()
-    @State private var showDualPane: Bool = false
-    @State private var dualPaneSplitFraction: Double = 0.5
     @State private var secondFileListVM = FileListViewModel()
     @State private var activePaneIsSecond: Bool = false
     @State private var searchKeyboardRequest = 0
-    @State private var bottomPanelHeight: CGFloat?
     @State private var centerPanelHeight: CGFloat = 0
     @State private var totalWidth: CGFloat = NSScreen.main?.frame.width ?? 1200
 
-    private var effectiveBottomHeight: CGFloat {
-        bottomPanelHeight ?? (centerPanelHeight * 0.3)
+    init() {
+        let layout = WindowLayout()
+        _layout = State(initialValue: layout)
+        _terminals = State(initialValue: WindowTerminals(layout: layout))
     }
+
+    private var effectiveBottomHeight: CGFloat { layout.bottomPanelHeight(in: centerPanelHeight) }
 
     private static let toolbarColor = Color(nsColor: NSColor(name: nil) { appearance in
         let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
@@ -97,7 +98,7 @@ struct ContentView: View {
     })
 
     private var activeVM: FileListViewModel {
-        showDualPane && activePaneIsSecond ? secondFileListVM : fileListVM
+        layout.showsTwoPanes && activePaneIsSecond ? secondFileListVM : fileListVM
     }
 
     private func dropIntoFavorite(_ urls: [URL], favorite: SidebarItem, isCopy: Bool) {
@@ -150,14 +151,17 @@ struct ContentView: View {
                         HStack(spacing: 0) {
                             MainContentView(
                                 viewModel: fileListVM,
-                                isActive: !activePaneIsSecond || !showDualPane,
+                                layout: layout,
+                                isActive: !activePaneIsSecond || !layout.showsTwoPanes,
                                 onActivate: { activePaneIsSecond = false }
                             )
-                            .frame(width: showDualPane ? geo.size.width * dualPaneSplitFraction - 2.5 : nil)
-                            if showDualPane {
-                                DualPaneDragHandle(fraction: $dualPaneSplitFraction, totalWidth: geo.size.width)
+                            .frame(width: layout.showsTwoPanes ? geo.size.width * layout.paneSplitFraction - 2.5 : nil)
+                            if layout.showsTwoPanes {
+                                DualPaneDragHandle(fraction: $layout.paneSplitFraction, totalWidth: geo.size.width)
                                 MainContentView(
                                     viewModel: secondFileListVM,
+                                    layout: layout,
+                                    isSecond: true,
                                     isActive: activePaneIsSecond,
                                     onActivate: { activePaneIsSecond = true }
                                 )
@@ -167,7 +171,7 @@ struct ContentView: View {
                         if layout.showBottomPanel {
                             SplitDragHandle(height: Binding(
                                 get: { effectiveBottomHeight },
-                                set: { bottomPanelHeight = $0 }
+                                set: { layout.savedBottomPanelHeight = $0 }
                             ), totalHeight: geo.size.height)
 
                             BottomPanelView(
@@ -219,12 +223,12 @@ struct ContentView: View {
 
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
-                    showDualPane.toggle()
+                    layout.showsTwoPanes.toggle()
                 } label: {
                     Image(systemName: "rectangle.split.2x1")
-                        .foregroundStyle(showDualPane ? Color.accentColor : Color.secondary)
+                        .foregroundStyle(layout.showsTwoPanes ? Color.accentColor : Color.secondary)
                 }
-                .help(showDualPane ? "Hide dual pane" : "Show dual pane")
+                .help(layout.showsTwoPanes ? "Hide dual pane" : "Show dual pane")
                 
                 Button { layout.showLeftSidebar.toggle() } label: {
                     Image(systemName: "sidebar.left")
@@ -264,7 +268,7 @@ struct ContentView: View {
             case .tagQuery(let tag): sidebarSelection = TagSidebarURL.make(name: tag.name)
             }
         }
-        .onChange(of: showDualPane) { _, isShowing in
+        .onChange(of: layout.showsTwoPanes) { _, isShowing in
             if isShowing {
                 Task { await secondFileListVM.reload() }
             } else {
@@ -300,6 +304,7 @@ struct ContentView: View {
             fileListVM.fileOperationQueue = fileOperationQueue
             secondFileListVM.fileOperationQueue = fileOperationQueue
             activeVM.takeKeyboard()
+            if layout.showsTwoPanes { Task { await secondFileListVM.reload() } }
             await fileListVM.reload()
         }
         .onReceive(NotificationCenter.default.publisher(for: MenuCommand.notification)) { notification in

@@ -2,6 +2,8 @@ import SwiftUI
 
 struct MainContentView: View, Equatable {
     var viewModel: FileListViewModel
+    let layout: WindowLayout
+    var isSecond = false
     var isActive: Bool = true
     var onActivate: (() -> Void)?
 
@@ -48,7 +50,7 @@ struct MainContentView: View, Equatable {
                 Divider()
             }
 
-            StableFileList(viewModel: viewModel)
+            StableFileList(viewModel: viewModel, layout: layout, isSecond: isSecond)
         }
         .overlay(alignment: .top) {
             if isActive {
@@ -84,6 +86,8 @@ struct MainContentView: View, Equatable {
 /// properties (displayItems, isLoading, etc.) trigger body re-evaluation.
 private struct StableFileList: View, Equatable {
     var viewModel: FileListViewModel
+    let layout: WindowLayout
+    let isSecond: Bool
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.viewModel === rhs.viewModel
@@ -170,6 +174,10 @@ private struct StableFileList: View, Equatable {
             ),
             currentFolderURL: viewModel.currentURL,
             isShowingFolder: viewModel.isShowingFolder,
+            columnWidths: Binding(
+                get: { isSecond ? layout.secondColumnWidths : layout.columnWidths },
+                set: { if isSecond { layout.secondColumnWidths = $0 } else { layout.columnWidths = $0 } }
+            ),
             selection: selectionBinding,
             showNewFolderSheet: Binding(
                 get: { viewModel.showNewFolder },

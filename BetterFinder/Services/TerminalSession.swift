@@ -5,9 +5,25 @@ import SwiftTerm
 /// keep running while they're hidden, until the window closes.
 @MainActor
 final class WindowTerminals {
-    let bottom = TerminalSession()
-    let rightTop = TerminalSession()
-    let rightBottom = TerminalSession()
+    let bottom: TerminalSession
+    let rightTop: TerminalSession
+    let rightBottom: TerminalSession
+
+    /// Auto Sync starts out as it was saved in `layout`, and changes go there.
+    init(layout: WindowLayout) {
+        func session(_ place: WindowLayout.TerminalPlace) -> TerminalSession {
+            TerminalSession(isFollowing: layout.followingTerminals.contains(place)) { isFollowing in
+                if isFollowing {
+                    layout.followingTerminals.insert(place)
+                } else {
+                    layout.followingTerminals.remove(place)
+                }
+            }
+        }
+        bottom = session(.bottom)
+        rightTop = session(.rightTop)
+        rightBottom = session(.rightBottom)
+    }
 
     func end() {
         for session in [bottom, rightTop, rightBottom] { session.end() }
@@ -17,8 +33,18 @@ final class WindowTerminals {
 @Observable
 final class TerminalSession {
     /// Whether the shell goes along to each folder that the file list opens.
-    var isFollowing = false {
-        didSet { if isFollowing, !oldValue { changeDirectory(to: folder) } }
+    var isFollowing: Bool {
+        didSet {
+            guard isFollowing != oldValue else { return }
+            onFollowingChange(isFollowing)
+            if isFollowing { changeDirectory(to: folder) }
+        }
+    }
+    @ObservationIgnored private let onFollowingChange: (Bool) -> Void
+
+    init(isFollowing: Bool, onFollowingChange: @escaping (Bool) -> Void) {
+        self.isFollowing = isFollowing
+        self.onFollowingChange = onFollowingChange
     }
 
     /// The folder in the file list, where new shells start.

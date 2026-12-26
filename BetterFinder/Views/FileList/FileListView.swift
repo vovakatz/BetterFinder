@@ -80,11 +80,9 @@ struct FileListView: View {
     /// False for a tag or the Network list, where nothing can be added.
     var isShowingFolder: Bool
 
+    @Binding var columnWidths: ColumnWidths
     @Binding var selection: Set<FileItem.ID>
     private let terminalLauncher = TerminalLauncherService()
-    @State private var dateWidth: CGFloat = 150
-    @State private var sizeWidth: CGFloat = 80
-    @State private var kindWidth: CGFloat = 120
     @State private var doubleClickProxy = DoubleClickProxy()
     @State private var rowActions = FileRowActions()
     @Binding var showNewFolderSheet: Bool
@@ -129,16 +127,16 @@ struct FileListView: View {
         }
 
         GeometryReader { geo in
-            let effWidths = effectiveWidths(for: geo.size.width)
+            let effWidths = columnWidths.fitting(geo.size.width)
 
             VStack(spacing: 0) {
                 if viewMode == .list {
                     ColumnHeaderView(
                         sortCriteria: sortCriteria,
                         onSort: onSort,
-                        dateWidth: $dateWidth,
-                        sizeWidth: $sizeWidth,
-                        kindWidth: $kindWidth,
+                        dateWidth: $columnWidths.date,
+                        sizeWidth: $columnWidths.size,
+                        kindWidth: $columnWidths.kind,
                         effectiveDateWidth: effWidths.date,
                         effectiveSizeWidth: effWidths.size,
                         effectiveKindWidth: effWidths.kind,
@@ -246,19 +244,6 @@ struct FileListView: View {
         }
     }
 
-    private func effectiveWidths(for containerWidth: CGFloat) -> (date: CGFloat, size: CGFloat, kind: CGFloat) {
-        let nameMinWidth: CGFloat = 150
-        let spacers: CGFloat = 24 + 16
-        let secondaryTotal = dateWidth + sizeWidth + kindWidth
-        let needed = nameMinWidth + secondaryTotal + spacers
-        guard containerWidth > 0, containerWidth < needed else {
-            return (dateWidth, sizeWidth, kindWidth)
-        }
-        let available = max(0, containerWidth - nameMinWidth - spacers)
-        let scale = available / secondaryTotal
-        return (dateWidth * scale, sizeWidth * scale, kindWidth * scale)
-    }
-
     private var clipboardCommands: some ViewModifier {
         ClipboardCommands(
             copy: selection.isEmpty ? nil : { onCopy(selection) },
@@ -288,7 +273,7 @@ struct FileListView: View {
         }
     }
 
-    private func listView(effWidths: (date: CGFloat, size: CGFloat, kind: CGFloat)) -> some View {
+    private func listView(effWidths: ColumnWidths) -> some View {
         rowActions.toggleExpand = onToggleExpand
         rowActions.commitRename = commitRename
         rowActions.cancelRename = cancelRename
