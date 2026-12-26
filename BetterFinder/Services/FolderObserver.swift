@@ -11,10 +11,10 @@ final class FolderObserver {
     /// that could be any of them.
     var onFilesChange: ((Set<String>?) -> Void)?
 
-    func start(watching directory: URL) {
+    func start(watching directories: URL...) {
         stop()
 
-        let pathsToWatch = [directory.path] as CFArray
+        let pathsToWatch = directories.map(\.path) as CFArray
         var context = FSEventStreamContext(
             version: 0,
             info: Unmanaged.passUnretained(self).toOpaque(),

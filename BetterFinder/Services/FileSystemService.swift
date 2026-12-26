@@ -28,7 +28,8 @@ struct FileSystemService {
     func loadContents(
         of url: URL,
         showHiddenFiles: Bool,
-        sortedBy criteria: SortCriteria
+        sortedBy criteria: SortCriteria,
+        onlyImages: Bool = false
     ) async throws -> [FileItem] {
         let metadata = try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async {
@@ -36,7 +37,8 @@ struct FileSystemService {
                     continuation.resume(returning: try self.loadMetadata(
                         of: url,
                         showHiddenFiles: showHiddenFiles,
-                        sortedBy: criteria
+                        sortedBy: criteria,
+                        onlyImages: onlyImages
                     ))
                 } catch {
                     continuation.resume(throwing: error)
@@ -89,14 +91,18 @@ struct FileSystemService {
     private nonisolated func loadMetadata(
         of url: URL,
         showHiddenFiles: Bool,
-        sortedBy criteria: SortCriteria
+        sortedBy criteria: SortCriteria,
+        onlyImages: Bool
     ) throws -> [LoadedFileMetadata] {
         let fm = FileManager.default
-        let contents = try fm.contentsOfDirectory(
+        var contents = try fm.contentsOfDirectory(
             at: url,
-            includingPropertiesForKeys: Array(Self.resourceKeys),
+            includingPropertiesForKeys: Array(Self.resourceKeys) + (onlyImages ? [.contentTypeKey] : []),
             options: showHiddenFiles ? [] : [.skipsHiddenFiles]
         )
+        if onlyImages {
+            contents = contents.filter { (try? $0.resourceValues(forKeys: [.contentTypeKey]))?.contentType?.conforms(to: .image) == true }
+        }
 
         let items: [LoadedFileMetadata] = contents.compactMap { url in
             guard let values = try? url.resourceValues(forKeys: Self.resourceKeys) else {

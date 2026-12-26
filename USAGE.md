@@ -572,7 +572,7 @@ Provides a complete Git interface for the current directory's repository.
 - Shows the last 20 commits.
 - Each commit displays: short hash, commit message, author name, and relative date (e.g., "3 min. ago").
 
-Click the **refresh button** (circular arrow) in the widget header to manually refresh all git information.
+The widget updates by itself when files in the repo change, when commits are made elsewhere, and when you come back to the app. Click the **refresh button** (circular arrow) in the widget header to do it right away.
 
 ---
 
@@ -587,7 +587,7 @@ Displays all image files in the current directory as a browsable grid.
 - Images are sorted alphabetically by filename.
 - If no images are found in the current directory, shows "No images in this folder."
 
-The gallery refreshes automatically when you navigate to a different directory.
+The gallery refreshes automatically when you navigate to a different directory, and when pictures are added, changed or removed.
 
 ---
 

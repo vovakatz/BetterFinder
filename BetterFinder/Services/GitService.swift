@@ -65,6 +65,12 @@ class GitService {
     /// The branch is set up to push to and pull from one on the remote.
     private var hasUpstream = false
     private var directory: URL?
+    /// Where git keeps the repo's data, usually ".git" in the repo.
+    private var gitFolder: URL?
+    @ObservationIgnored private var observer: FolderObserver?
+    @ObservationIgnored private var watchedFolders: [URL] = []
+    @ObservationIgnored private var changeTask: Task<Void, Never>?
+    @ObservationIgnored private var refreshDuration = Duration.zero
     /// Goes up with every refresh, so a slow one can tell it has been replaced.
     private var refreshID = 0
     private var lastWrite: Task<ProcessResult, Never>?
@@ -85,14 +91,18 @@ class GitService {
         self.directory = directory
         refreshID += 1
         let id = refreshID
+        // Reading it can take a while the first time, which says nothing about the repo.
+        _ = await toolPath()
+        let start = ContinuousClock.now
 
-        let root = await findRepoRoot(for: directory)
+        let repo = await findRepo(for: directory)
         guard id == refreshID else { return }
 
         // Don't leave the previous repo on screen, where its buttons still work.
-        if root != repoRoot { clear() }
-        guard let root else {
+        if repo?.root != repoRoot { clear() }
+        guard let (root, gitFolder) = repo else {
             isLoading = false
+            watchRepo()
             return
         }
 
@@ -105,6 +115,7 @@ class GitService {
         guard id == refreshID else { return }
 
         repoRoot = root
+        self.gitFolder = gitFolder
         currentBranch = loaded.branch
         pushRemote = loaded.remote.name
         hasUpstream = loaded.remote.hasUpstream
@@ -113,10 +124,60 @@ class GitService {
         statusEntries = loaded.status
         recentCommits = loaded.log
         isLoading = false
+        refreshDuration = ContinuousClock.now - start
+        watchRepo()
+    }
+
+    // MARK: - Watching
+
+    /// Refreshes by itself when something in the repo changes, until `stopWatching`.
+    func startWatching() {
+        guard observer == nil else { return }
+        let observer = FolderObserver()
+        observer.onFilesChange = { [weak self] _ in
+            MainActor.assumeIsolated { self?.repoChanged() }
+        }
+        self.observer = observer
+        watchRepo()
+    }
+
+    func stopWatching() {
+        observer?.stop()
+        observer = nil
+        watchedFolders = []
+        changeTask?.cancel()
+        changeTask = nil
+    }
+
+    private func watchRepo() {
+        // A worktree or submodule keeps its commits outside its own folder.
+        let folders = [repoRoot, gitFolder].compactMap(\.self)
+        guard let observer, folders != watchedFolders else { return }
+        watchedFolders = folders
+        guard let root = repoRoot, let gitFolder else { return observer.stop() }
+        if gitFolder.isSameOrInside(root) {
+            observer.start(watching: root)
+        } else {
+            observer.start(watching: root, gitFolder)
+        }
+    }
+
+    private func repoChanged() {
+        guard changeTask == nil else { return }
+        // A build can change files all the time. In a big repo, where a
+        // refresh takes a while, they're further apart.
+        let delay = min(max(.seconds(1), refreshDuration * 10), .seconds(10))
+        changeTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            changeTask = nil
+            if let directory { await refresh(for: directory) }
+        }
     }
 
     private func clear() {
         repoRoot = nil
+        gitFolder = nil
         currentBranch = ""
         statusEntries = []
         recentCommits = []
@@ -198,10 +259,11 @@ class GitService {
 
     // MARK: - Read Operations (git CLI)
 
-    private func findRepoRoot(for directory: URL) async -> URL? {
-        let (output, exitCode) = await gitOutput(["rev-parse", "--show-toplevel"], at: directory)
-        guard exitCode == 0, !output.isEmpty else { return nil }
-        return URL(fileURLWithPath: output)
+    private func findRepo(for directory: URL) async -> (root: URL, gitFolder: URL)? {
+        let (output, exitCode) = await gitOutput(["rev-parse", "--show-toplevel", "--absolute-git-dir"], at: directory)
+        let paths = output.components(separatedBy: "\n")
+        guard exitCode == 0, paths.count == 2 else { return nil }
+        return (URL(fileURLWithPath: paths[0]), URL(fileURLWithPath: paths[1]))
     }
 
     /// "HEAD" if no branch is checked out.

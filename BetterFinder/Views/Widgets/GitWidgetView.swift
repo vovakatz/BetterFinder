@@ -3,15 +3,15 @@ import SwiftUI
 struct GitWidgetView: View {
     let currentDirectory: URL
     @Binding var widgetType: WidgetType
+    /// Goes up when files in the folder change.
+    let contentVersion: Int
     @State private var gitService = GitService()
     @State private var commitMessage = ""
 
     var body: some View {
         VStack(spacing: 0) {
             WidgetHeaderView(widgetType: $widgetType) {
-                Button {
-                    Task { await gitService.refresh(for: currentDirectory) }
-                } label: {
+                Button(action: refresh) {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 10))
                         .foregroundStyle(.secondary)
@@ -40,8 +40,23 @@ struct GitWidgetView: View {
             }
         })
         .task(id: currentDirectory) {
+            gitService.startWatching()
             await gitService.refresh(for: currentDirectory)
         }
+        .onChange(of: contentVersion) {
+            // A repo reports its own changes. This one could be new.
+            if gitService.repoRoot == nil { refresh() }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refresh()
+        }
+        .onDisappear {
+            gitService.stopWatching()
+        }
+    }
+
+    private func refresh() {
+        Task { await gitService.refresh(for: currentDirectory) }
     }
 
     // MARK: - Not a Repo

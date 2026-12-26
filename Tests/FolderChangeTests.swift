@@ -79,4 +79,40 @@ func runFolderChangeTests() async {
         try await checkChanges(in: "folder", "changed file")
         try await withVolume(box, format: "ExFAT") { try await checkChanges(in: "volume", "changed file on ExFAT") }
     }
+
+    await test("telling panels about changes") { box in
+        try box.file("folder/a.txt"); try box.file("folder/sub/inside"); try box.file("elsewhere")
+        let pane = FileListViewModel(startURL: box.url("folder"))
+        await pane.reload()
+        // What was made just now can still be reported.
+        try await Task.sleep(for: .seconds(2))
+
+        @MainActor func changes(_ change: () throws -> Void) async throws -> Bool {
+            let before = pane.contentVersion
+            try change()
+            for _ in 0..<3 where pane.contentVersion == before { await waitUntil { pane.contentVersion != before } }
+            return pane.contentVersion != before
+        }
+        check(try await changes { try box.file("folder/new.png") }, "panels: new file")
+        check(try await changes { try box.file("folder/new.png", "other content") }, "panels: file changed in place")
+        check(try await changes { try FileManager.default.removeItem(at: box.url("folder/new.png")) }, "panels: file gone")
+        let red = FileTag(name: "Red", color: .red)
+        let row = Set(pane.items.filter { $0.name == "a.txt" }.map(\.id))
+        let before = pane.contentVersion
+        await pane.toggleTagOnSelection(red, on: row)
+        check(pane.contentVersion != before, "panels: tag")
+        try await Task.sleep(for: .seconds(2))
+        let settled = pane.contentVersion
+        try box.file("elsewhere", "changed")
+        try await Task.sleep(for: .seconds(2))
+        check(pane.contentVersion == settled, "panels: quiet otherwise")
+    }
+
+    await test("listing pictures") { box in
+        let png = Data(base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")!
+        for name in ["b10.png", "b2.PNG", ".hidden.png", "folder.png/x"] { try png.write(to: box.file(name)) }
+        try box.file("notes.txt"); try box.file("a.heic")
+        let found = try await FileSystemService().loadContents(of: box.root, showHiddenFiles: false, sortedBy: SortCriteria(field: .name, ascending: true), onlyImages: true)
+        check(found.map(\.name) == ["a.heic", "b2.PNG", "b10.png"], "pictures: only those, in order \(found.map(\.name))")
+    }
 }

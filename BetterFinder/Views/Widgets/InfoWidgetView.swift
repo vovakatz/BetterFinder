@@ -278,6 +278,8 @@ struct ImageMetadata {
 struct InfoWidgetView: View {
     let selectedURLs: Set<URL>
     @Binding var widgetType: WidgetType
+    /// Goes up when files, or their tags, may have changed.
+    let contentVersion: Int
     // Single-select state
     @State private var metadata: FileMetadata?
     @State private var imageMetadata: ImageMetadata?
@@ -662,7 +664,7 @@ struct InfoWidgetView: View {
             Text("Tags")
                 .frame(width: 70, alignment: .trailing)
                 .foregroundStyle(.secondary)
-            TagsEditor(urls: Set(urls))
+            TagsEditor(urls: Set(urls), contentVersion: contentVersion)
                 .frame(minHeight: 24)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }

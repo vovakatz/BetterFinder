@@ -332,4 +332,84 @@ func runGitTests() async {
         let used = box.read("hook/path") ?? "", expected = await LoginShell.path()
         check(!expected.isEmpty && used.contains(expected), "hook: the login shell's PATH is used")
     }
+
+    /// Changes arrive after half a second, and are then collected for a second.
+    @MainActor func waitForChange(_ condition: () -> Bool) async {
+        for _ in 0..<5 where !condition() { await waitUntil(condition) }
+    }
+
+    await test("git changes made elsewhere") { box in
+        let repo = try await makeRepo(box, "watched")
+        try box.folder("watched/open")
+        let git = GitService()
+        var commands = 0
+        git.toolPath = { commands += 1; return "/usr/bin:/bin" }
+        git.startWatching()
+        await git.refresh(for: box.url("watched/open"))
+        // The test's own setup can still be reported.
+        try await Task.sleep(for: .seconds(2))
+        let perRefresh = commands / 2
+
+        _ = await sh("echo changed > first.txt", in: repo)
+        await waitForChange { !git.statusEntries.isEmpty }
+        check(git.unstagedEntries.map(\.path) == ["first.txt"], "watching: changed file outside the open folder")
+        _ = await sh("git commit -qam elsewhere", in: repo)
+        await waitForChange { git.recentCommits.count == 2 && git.statusEntries.isEmpty }
+        check(git.recentCommits.first?.message == "elsewhere" && git.statusEntries.isEmpty, "watching: commit")
+        _ = await sh("git checkout -q -b topic", in: repo)
+        await waitForChange { git.currentBranch == "topic" }
+        check(git.currentBranch == "topic", "watching: other branch")
+
+        // Its own work mustn't start it again.
+        try await Task.sleep(for: .seconds(2))
+        let before = commands
+        try await Task.sleep(for: .seconds(2.5))
+        check(commands == before, "watching: quiet while nothing changes \(before) \(commands)")
+        for i in 0..<20 {
+            try box.file("watched/open/\(i)")
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        check(commands - before <= perRefresh * 3, "watching: not for every change \(commands - before) of \(perRefresh) each")
+        await waitForChange { git.statusEntries.map(\.path) == ["open/"] }
+        check(git.statusEntries.map(\.path) == ["open/"], "watching: last change isn't missed")
+
+        git.stopWatching()
+        try await Task.sleep(for: .seconds(1.2))
+        let stopped = commands
+        try box.file("watched/after")
+        try await Task.sleep(for: .seconds(2))
+        check(commands == stopped, "watching: stopped")
+    }
+
+    await test("git changes after a slow start") { box in
+        let repo = try await makeRepo(box, "slow-start")
+        let git = GitService()
+        // As when the login shell has to be asked for its PATH.
+        var isFirst = true
+        git.toolPath = {
+            if isFirst { try? await Task.sleep(for: .seconds(1)) }
+            isFirst = false
+            return "/usr/bin:/bin"
+        }
+        git.startWatching()
+        await git.refresh(for: repo)
+        _ = await sh("echo changed > first.txt", in: repo)
+        await waitForChange { !git.statusEntries.isEmpty }
+        check(!git.statusEntries.isEmpty, "slow start: later changes aren't held back")
+        git.stopWatching()
+    }
+
+    await test("git changes in a worktree") { box in
+        // Its commits are saved in the other folder.
+        let repo = try await makeRepo(box, "main-tree")
+        _ = await sh("git worktree add -q -b side ../side-tree && echo x > ../side-tree/x && git -C ../side-tree add x", in: repo)
+        let git = GitService()
+        git.startWatching()
+        await git.refresh(for: box.url("side-tree"))
+        check(git.currentBranch == "side" && git.stagedEntries.count == 1, "worktree: loaded")
+        _ = await sh("git commit -q -m side", in: box.url("side-tree"))
+        await waitForChange { git.stagedEntries.isEmpty }
+        check(git.stagedEntries.isEmpty && git.recentCommits.first?.message == "side", "worktree: commit")
+        git.stopWatching()
+    }
 }

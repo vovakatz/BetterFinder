@@ -105,6 +105,9 @@ final class FileListViewModel {
             }
         }
     }
+    /// Goes up when files in the open folders have changed, for panels that
+    /// read them on their own.
+    private(set) var contentVersion = 0
     /// Something just made or renamed, to select once it's in the list.
     @ObservationIgnored private var itemToSelect: URL?
     @ObservationIgnored private var refreshID = 0
@@ -837,6 +840,7 @@ final class FileListViewModel {
         }
         guard !isOutdated() else { return }
         rebuildDisplayItems()
+        contentVersion += 1
         updateExpandedMonitors()
         await selectNewItem()
     }
@@ -1220,7 +1224,10 @@ final class FileListViewModel {
                 }
             }
         }
-        if changed { rebuildDisplayItems() }
+        if changed {
+            rebuildDisplayItems()
+            contentVersion += 1
+        }
     }
 
     private static func replacingTags(in existing: FileItem, with newTags: [FileTag]) -> FileItem {

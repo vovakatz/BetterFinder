@@ -171,6 +171,7 @@ struct ContentView: View {
 
                             BottomPanelView(
                                 currentDirectory: activeVM.currentURL,
+                                contentVersion: activeVM.contentVersion,
                                 selectedItems: Binding(
                                     get: { activeVM.selectedItems },
                                     set: { activeVM.selectedItems = $0 }
@@ -194,6 +195,7 @@ struct ContentView: View {
                         set: { activeVM.selectedItems = $0 }
                     ),
                     currentDirectory: activeVM.currentURL,
+                    contentVersion: activeVM.contentVersion,
                     topWidget: $layout.rightTopWidget,
                     bottomWidget: $layout.rightBottomWidget,
                     splitFraction: $layout.rightPanelSplitFraction,

@@ -4,15 +4,18 @@ import SwiftUI
 /// and changes only the ones the user adds or takes out.
 struct TagsEditor: View {
     let urls: Set<URL>
+    /// Goes up when files, or their tags, may have changed.
+    var contentVersion = 0
 
     var body: some View {
         // A new editor for other files, so half-typed text can't end up on them.
-        TagsEditorContent(urls: urls).id(urls)
+        TagsEditorContent(urls: urls, contentVersion: contentVersion).id(urls)
     }
 }
 
 private struct TagsEditorContent: View {
     let urls: Set<URL>
+    let contentVersion: Int
 
     @State private var tags: [FileTag] = []
     @State private var errorMessage: String?
@@ -30,12 +33,17 @@ private struct TagsEditorContent: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .onAppear(perform: load)
+        .onAppear { tags = savedTags() }
+        .onChange(of: contentVersion) {
+            // Setting the same tags in another order would drop what's being typed.
+            let saved = savedTags()
+            if Set(saved.map(\.name)) != Set(tags.map(\.name)) { tags = saved }
+        }
     }
 
-    private func load() {
+    private func savedTags() -> [FileTag] {
         let all = Dictionary(urls.flatMap(tagService.tags).map { ($0.name, $0) }) { first, _ in first }
-        tags = all.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        return all.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     private func save(_ newTags: [FileTag]) {

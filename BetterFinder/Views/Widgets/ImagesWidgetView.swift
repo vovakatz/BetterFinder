@@ -6,22 +6,12 @@ struct ImagesWidgetView: View {
     let currentDirectory: URL
     @Binding var selectedURLs: Set<URL>
     @Binding var widgetType: WidgetType
+    /// Goes up when files in the folder change.
+    let contentVersion: Int
 
     @State private var imageItems: [FileItem] = []
     @State private var lastClickURL: URL?
     @State private var lastClickTime: Date?
-
-    private static let resourceKeys: Set<URLResourceKey> = [
-        .nameKey,
-        .isDirectoryKey,
-        .isPackageKey,
-        .isHiddenKey,
-        .fileSizeKey,
-        .contentModificationDateKey,
-        .localizedTypeDescriptionKey,
-        .effectiveIconKey,
-        .contentTypeKey,
-    ]
 
     var body: some View {
         VStack(spacing: 0) {
@@ -55,43 +45,24 @@ struct ImagesWidgetView: View {
                 }
             }
         }
-        .task(id: currentDirectory) {
-            loadImages()
+        .task(id: LoadID(folder: currentDirectory, version: contentVersion)) {
+            await loadImages()
         }
     }
 
-    private func loadImages() {
-        let fm = FileManager.default
-        guard let contents = try? fm.contentsOfDirectory(
-            at: currentDirectory,
-            includingPropertiesForKeys: Array(Self.resourceKeys),
-            options: [.skipsHiddenFiles]
-        ) else {
-            imageItems = []
-            return
-        }
+    private struct LoadID: Equatable {
+        let folder: URL
+        let version: Int
+    }
 
-        imageItems = contents.compactMap { url in
-            guard let values = try? url.resourceValues(forKeys: Self.resourceKeys),
-                  let contentType = values.contentType,
-                  contentType.conforms(to: .image) else {
-                return nil
-            }
-            let isDir = values.isDirectory ?? false
-            let isPackage = values.isPackage ?? false
-            return FileItem(
-                id: url,
-                name: values.name ?? url.lastPathComponent,
-                isDirectory: isDir && !isPackage,
-                isPackage: isPackage,
-                isHidden: values.isHidden ?? false,
-                fileSize: Int64(values.fileSize ?? 0),
-                dateModified: values.contentModificationDate,
-                kind: values.localizedTypeDescription ?? "Image",
-                icon: values.effectiveIcon as? NSImage ?? NSWorkspace.shared.icon(for: .image),
-                deferredIconURL: nil
-            )
-        }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    private func loadImages() async {
+        let images = try? await FileSystemService().loadContents(
+            of: currentDirectory,
+            showHiddenFiles: false,
+            sortedBy: SortCriteria(field: .name, ascending: true),
+            onlyImages: true
+        )
+        if !Task.isCancelled { imageItems = images ?? [] }
     }
 }
 
@@ -128,7 +99,7 @@ private struct ImageCell: View {
             RoundedRectangle(cornerRadius: 8)
                 .fill(isSelected ? Color.accentColor.opacity(0.2) : Color.clear)
         )
-        .task(id: item.id) {
+        .task(id: item) {
             await loadThumbnail()
         }
     }
@@ -144,7 +115,7 @@ private struct ImageCell: View {
             let representation = try await QLThumbnailGenerator.shared.generateBestRepresentation(for: request)
             thumbnail = representation.nsImage
         } catch {
-            // Keep the system icon as fallback
+            if !Task.isCancelled { thumbnail = FileIconProvider.shared.icon(for: item) }
         }
     }
 }
