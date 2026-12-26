@@ -220,10 +220,8 @@ private struct RunningOperationRow: View {
     private var statusText: String {
         guard let progress else { return "Preparing..." }
         guard progress.totalUnitCount > 0 else { return progress.detail ?? "Preparing..." }
-        let completed = min(progress.completedUnitCount, progress.totalUnitCount)
-        let counts = "\(completed) of \(progress.totalUnitCount)"
-        guard let detail = progress.detail, !detail.isEmpty else { return counts }
-        return "\(counts) · \(detail)"
+        guard let detail = progress.detail, !detail.isEmpty else { return progress.counts }
+        return "\(progress.counts) · \(detail)"
     }
 
     var body: some View {

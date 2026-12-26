@@ -1,6 +1,6 @@
 import Foundation
 
-struct FileOperationProgress: Sendable {
+nonisolated struct FileOperationProgress: Sendable {
     nonisolated enum Operation: Sendable {
         case copy
         case move
@@ -59,11 +59,17 @@ struct FileOperationProgress: Sendable {
     let totalUnitCount: Int
     let currentItemName: String?
     let statusMessage: String?
+    /// Zero for operations that don't copy anything.
+    var completedBytes: Int64 = 0
+    var totalBytes: Int64 = 0
 
     var fractionCompleted: Double? {
         guard totalUnitCount > 0 else { return nil }
-        let progress = Double(completedUnitCount) / Double(totalUnitCount)
-        return min(1, max(0, progress))
+        // Small files take time too, about as much as copying this many bytes.
+        let bytesPerItem = 256_000.0
+        let completed = Double(completedBytes) + Double(completedUnitCount) * bytesPerItem
+        let total = Double(totalBytes) + Double(totalUnitCount) * bytesPerItem
+        return min(1, max(0, completed / total))
     }
 
     var title: String {
@@ -71,10 +77,19 @@ struct FileOperationProgress: Sendable {
             return "\(operation.presentParticiple)..."
         }
 
-        let completed = min(completedUnitCount, totalUnitCount)
-        let noun = totalUnitCount == 1 ? "item" : "items"
-        return "\(operation.presentParticiple) \(completed) of \(totalUnitCount) \(noun)"
+        guard !countsBytes else { return "\(operation.presentParticiple) \(counts)" }
+        return "\(operation.presentParticiple) \(counts) \(totalUnitCount == 1 ? "item" : "items")"
     }
+
+    /// Such as "2 of 5", or "1.2 GB of 4 GB" for a single file.
+    var counts: String {
+        if countsBytes {
+            return "\(min(completedBytes, totalBytes).formattedFileSize) of \(totalBytes.formattedFileSize)"
+        }
+        return "\(min(completedUnitCount, totalUnitCount)) of \(totalUnitCount)"
+    }
+
+    private var countsBytes: Bool { totalUnitCount == 1 && totalBytes > 0 }
 
     var detail: String? {
         if let statusMessage, !statusMessage.isEmpty {
@@ -108,6 +123,8 @@ struct FileOperationService: Sendable {
         let source: URL
         let destination: URL
         let kind: PlannedNodeKind
+        /// Zero for folders.
+        let size: Int64
     }
 
     private struct CopiedNode {
@@ -123,7 +140,8 @@ struct FileOperationService: Sendable {
         let nodes: [PlannedNode]
         let usesDirectMove: Bool
         let requiresCleanup: Bool
-        let progressUnitCount: Int
+
+        nonisolated var byteCount: Int64 { nodes.reduce(0) { $0 + $1.size } }
     }
 
     private enum FileOperationError: LocalizedError {
@@ -190,26 +208,26 @@ struct FileOperationService: Sendable {
             }
         }
 
-        let totalUnitCount = plans.reduce(0) { $0 + $1.progressUnitCount }
+        let totalUnitCount = plans.reduce(0) { $0 + $1.nodes.count }
+        let totalBytes = plans.reduce(0) { $0 + $1.byteCount }
         var completedUnitCount = 0
+        var completedBytes: Int64 = 0
+        var lastPartialReport = Date.distantPast
 
-        progress(FileOperationProgress(
-            operation: operation,
-            completedUnitCount: completedUnitCount,
-            totalUnitCount: totalUnitCount,
-            currentItemName: nil,
-            statusMessage: "Preparing..."
-        ))
-
-        func report(_ currentItemName: String?, status: String? = nil) {
+        /// `partialBytes` is what has been copied of the current item so far.
+        func report(_ currentItemName: String?, status: String? = nil, partialBytes: Int64 = 0) {
             progress(FileOperationProgress(
                 operation: operation,
                 completedUnitCount: completedUnitCount,
                 totalUnitCount: totalUnitCount,
                 currentItemName: currentItemName,
-                statusMessage: status
+                statusMessage: status,
+                completedBytes: completedBytes + partialBytes,
+                totalBytes: totalBytes
             ))
         }
+
+        report(nil, status: "Preparing...")
 
         for plan in plans {
             if isCancelled() { break }
@@ -237,7 +255,8 @@ struct FileOperationService: Sendable {
                 if plan.usesDirectMove {
                     try fileManager.moveItem(at: plan.source, to: plan.destination)
                     canUndo = false
-                    completedUnitCount += plan.progressUnitCount
+                    completedUnitCount += plan.nodes.count
+                    completedBytes += plan.byteCount
                     report(plan.source.lastPathComponent)
                 } else {
                     for node in plan.nodes {
@@ -257,16 +276,25 @@ struct FileOperationService: Sendable {
                         case .item:
                             let parentDirectory = node.destination.deletingLastPathComponent()
                             try fileManager.createDirectory(at: parentDirectory, withIntermediateDirectories: true)
-                            try fileManager.copyItem(at: node.source, to: node.destination)
+                            try FileCopier.copy(node.source, to: node.destination) { copied in
+                                if isCancelled() { return false }
+                                if Date.now.timeIntervalSince(lastPartialReport) > 0.1 {
+                                    lastPartialReport = .now
+                                    // The file may have grown since it was planned.
+                                    report(node.source.lastPathComponent, partialBytes: min(copied, node.size))
+                                }
+                                return true
+                            }
                         }
 
                         completedUnitCount += 1
+                        completedBytes += node.size
                         report(node.source.lastPathComponent)
                     }
                     // After the contents, which may not be allowed into a
                     // read-only folder and would change its date. Deepest first.
                     for node in plan.nodes.reversed() where node.kind == .directory {
-                        copyFolderMetadata(from: node.source, to: node.destination, fileManager: fileManager)
+                        copyFolderMetadata(from: node.source, to: node.destination)
                     }
                     // The copy is complete. Deleting the original can fail
                     // partway, so from here on the copy must be kept.
@@ -313,8 +341,6 @@ struct FileOperationService: Sendable {
                     errors += problems.map { errorMessage(for: operation, source: plan.source, error: $0) }
                     continue
                 }
-                completedUnitCount += 1
-                report(plan.source.lastPathComponent)
             }
 
             completedSources.insert(plan.source)
@@ -415,18 +441,14 @@ struct FileOperationService: Sendable {
     ) throws -> RootPlan {
         let source = item.source
         let destination = item.destination
-        let values = try source.resourceValues(forKeys: [.isDirectoryKey])
+        let values = try source.resourceValues(forKeys: Self.nodeKeys)
         let isDirectory = values.isDirectory ?? false
 
         if isDirectory && destination.isSameOrInside(source) {
             throw FileOperationError.destinationInsideSource
         }
 
-        let nodes = try buildNodes(
-            source: source,
-            destination: destination,
-            isDirectory: isDirectory
-        )
+        let nodes = try buildNodes(source: source, destination: destination, values: values)
 
         let usesDirectMove = operation == .move && isSameVolume(source, destination.deletingLastPathComponent())
         let requiresCleanup = operation == .move && !usesDirectMove
@@ -437,57 +459,43 @@ struct FileOperationService: Sendable {
             replacing: item.replacing,
             nodes: nodes,
             usesDirectMove: usesDirectMove,
-            requiresCleanup: requiresCleanup,
-            progressUnitCount: nodes.count + (requiresCleanup ? 1 : 0)
+            requiresCleanup: requiresCleanup
         )
     }
 
-    private nonisolated func buildNodes(source: URL, destination: URL, isDirectory: Bool? = nil) throws -> [PlannedNode] {
-        let fileManager = FileManager.default
-        let directory: Bool
-        if let isDirectory {
-            directory = isDirectory
-        } else {
-            directory = try source.resourceValues(forKeys: [.isDirectoryKey]).isDirectory ?? false
+    private nonisolated static let nodeKeys: Set<URLResourceKey> = [.isDirectoryKey, .fileSizeKey]
+
+    private nonisolated func buildNodes(source: URL, destination: URL, values: URLResourceValues) throws -> [PlannedNode] {
+        guard values.isDirectory == true else {
+            return [PlannedNode(source: source, destination: destination, kind: .item, size: Int64(values.fileSize ?? 0))]
         }
 
-        guard directory else {
-            return [PlannedNode(source: source, destination: destination, kind: .item)]
-        }
+        var nodes = [PlannedNode(source: source, destination: destination, kind: .directory, size: 0)]
 
-        var nodes: [PlannedNode] = [
-            PlannedNode(source: source, destination: destination, kind: .directory)
-        ]
-
-        let children = try fileManager.contentsOfDirectory(
+        let children = try FileManager.default.contentsOfDirectory(
             at: source,
-            includingPropertiesForKeys: [.isDirectoryKey],
+            includingPropertiesForKeys: Array(Self.nodeKeys),
             options: []
         ).sorted {
             $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
         }
 
         for child in children {
-            let childDestination = destination.appendingPathComponent(child.lastPathComponent)
-            let childIsDirectory = (try child.resourceValues(forKeys: [.isDirectoryKey])).isDirectory ?? false
-            nodes.append(contentsOf: try buildNodes(
+            nodes += try buildNodes(
                 source: child,
-                destination: childDestination,
-                isDirectory: childIsDirectory
-            ))
+                destination: destination.appendingPathComponent(child.lastPathComponent),
+                values: child.resourceValues(forKeys: Self.nodeKeys)
+            )
         }
 
         return nodes
     }
 
     /// Copies permissions, dates, tags and other attributes, as far as the
-    /// destination's disk can store them. Files get theirs from `copyItem`.
-    private nonisolated func copyFolderMetadata(from source: URL, to destination: URL, fileManager: FileManager) {
+    /// destination's disk can store them. Files get theirs from `FileCopier`.
+    private nonisolated func copyFolderMetadata(from source: URL, to destination: URL) {
         copyfile(source.path, destination.path, nil, copyfile_flags_t(COPYFILE_METADATA | COPYFILE_NOFOLLOW))
-        // `copyfile` leaves this out.
-        if let created = (try? fileManager.attributesOfItem(atPath: source.path))?[.creationDate] {
-            try? fileManager.setAttributes([.creationDate: created], ofItemAtPath: destination.path)
-        }
+        FileCopier.copyCreationDate(from: source, to: destination)
     }
 
     /// Deletes the originals of a move to another disk, once they're all copied.

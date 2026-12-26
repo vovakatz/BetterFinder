@@ -62,6 +62,8 @@ struct Sandbox {
 
 await runPlannerTests()
 await runServiceTests()
+await runVolumeTests()
+await runFileCopyTests()
 await runEndToEndTests()
 await runGitTests()
 await runNavigationTests()
