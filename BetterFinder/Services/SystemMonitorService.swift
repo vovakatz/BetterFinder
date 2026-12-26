@@ -60,12 +60,27 @@ final class SystemMonitorService {
 
     // MARK: - Private Delta State
 
-    private var prevCPUTicks: (user: UInt64, system: UInt64, idle: UInt64, nice: UInt64)?
-    private var prevDiskRead: UInt64 = 0
-    private var prevDiskWritten: UInt64 = 0
-    private var prevNetIn: UInt64 = 0
-    private var prevNetOut: UInt64 = 0
-    private var prevTimestamp: Date?
+    /// Turns a growing total into a speed.
+    private struct Speedometer {
+        private var last: (total: UInt64, time: ContinuousClock.Instant)?
+
+        /// The average per second since the last call.
+        mutating func rate(at total: UInt64) -> UInt64 {
+            let now = ContinuousClock.now
+            defer { last = (total, now) }
+            // The total shrinks when a disk or network interface goes away.
+            guard let last, total > last.total, now > last.time else { return 0 }
+            return UInt64(Double(total - last.total) / (last.time.duration(to: now) / .seconds(1)))
+        }
+    }
+
+    typealias CPUTicks = (user: UInt32, system: UInt32, idle: UInt32, nice: UInt32)
+
+    private var prevCPUTicks: CPUTicks?
+    private var diskRead = Speedometer()
+    private var diskWritten = Speedometer()
+    private var netIn = Speedometer()
+    private var netOut = Speedometer()
     private var monitorTask: Task<Void, Never>?
 
     // MARK: - Lifecycle
@@ -113,27 +128,25 @@ final class SystemMonitorService {
 
         guard result == KERN_SUCCESS else { return }
 
-        let user = UInt64(loadInfo.cpu_ticks.0)   // CPU_STATE_USER
-        let system = UInt64(loadInfo.cpu_ticks.1)  // CPU_STATE_SYSTEM
-        let idle = UInt64(loadInfo.cpu_ticks.2)    // CPU_STATE_IDLE
-        let nice = UInt64(loadInfo.cpu_ticks.3)    // CPU_STATE_NICE
-
-        if let prev = prevCPUTicks {
-            let dUser = user - prev.user
-            let dSystem = system - prev.system
-            let dIdle = idle - prev.idle
-            let dNice = nice - prev.nice
-            let total = Double(dUser + dSystem + dIdle + dNice)
-
-            if total > 0 {
-                cpuUserPercent = Double(dUser + dNice) / total * 100
-                cpuSystemPercent = Double(dSystem) / total * 100
-                cpuIdlePercent = Double(dIdle) / total * 100
-                cpuUsagePercent = 100 - cpuIdlePercent
-            }
+        let ticks: CPUTicks = loadInfo.cpu_ticks  // CPU_STATE_USER, SYSTEM, IDLE and NICE
+        if let prevCPUTicks, let usage = Self.cpuUsage(from: prevCPUTicks, to: ticks) {
+            cpuUserPercent = usage.user
+            cpuSystemPercent = usage.system
+            cpuIdlePercent = usage.idle
+            cpuUsagePercent = 100 - usage.idle
         }
+        prevCPUTicks = ticks
+    }
 
-        prevCPUTicks = (user, system, idle, nice)
+    /// Percentages of the time between two readings.
+    static func cpuUsage(from old: CPUTicks, to new: CPUTicks) -> (user: Double, system: Double, idle: Double)? {
+        // These counters start over when they're full, which `&-` allows for.
+        let user = Double(new.user &- old.user) + Double(new.nice &- old.nice)
+        let system = Double(new.system &- old.system)
+        let idle = Double(new.idle &- old.idle)
+        let total = user + system + idle
+        guard total > 0 else { return nil }
+        return (user / total * 100, system / total * 100, idle / total * 100)
     }
 
     // MARK: - Memory
@@ -199,27 +212,9 @@ final class SystemMonitorService {
             return
         }
 
-        if let perfStats = dict["PerformanceStatistics"] as? [String: Any] {
-            // Try multiple known key names
-            let utilization: Int? =
-                perfStats["GPU Core Utilization"] as? Int ??
-                perfStats["GPU Activity(%)"] as? Int ??
-                perfStats["gpuCoreUtilizationPercent"] as? Int
-
-            if let util = utilization {
-                gpuAvailable = true
-                // IOKit often reports as a fixed-point value scaled to 10000000 (100%)
-                if util > 100 {
-                    gpuUsagePercent = Double(util) / 10_000_000.0 * 100
-                } else {
-                    gpuUsagePercent = Double(util)
-                }
-            } else {
-                gpuAvailable = false
-            }
-        } else {
-            gpuAvailable = false
-        }
+        let usage = (dict["PerformanceStatistics"] as? [String: Any]).flatMap(Self.gpuUsage)
+        gpuAvailable = usage != nil
+        gpuUsagePercent = usage ?? 0
 
         // Release any additional entries
         entry = IOIteratorNext(iterator)
@@ -227,6 +222,14 @@ final class SystemMonitorService {
             IOObjectRelease(entry)
             entry = IOIteratorNext(iterator)
         }
+    }
+
+    /// The percentage in use, which goes by different names on different Macs.
+    static func gpuUsage(in statistics: [String: Any]) -> Double? {
+        let names = ["Device Utilization %", "GPU Core Utilization", "GPU Activity(%)", "gpuCoreUtilizationPercent"]
+        guard let value = names.lazy.compactMap({ statistics[$0] as? Int }).first else { return nil }
+        // Some report it scaled, with 10,000,000 for 100%.
+        return value > 100 ? Double(value) / 100_000 : Double(value)
     }
 
     // MARK: - Battery
@@ -281,57 +284,42 @@ final class SystemMonitorService {
             entry = IOIteratorNext(iterator)
         }
 
-        let now = Date()
-        if let prevTime = prevTimestamp {
-            let elapsed = now.timeIntervalSince(prevTime)
-            if elapsed > 0 {
-                diskReadRate = totalRead > prevDiskRead ? UInt64(Double(totalRead - prevDiskRead) / elapsed) : 0
-                diskWriteRate = totalWritten > prevDiskWritten ? UInt64(Double(totalWritten - prevDiskWritten) / elapsed) : 0
-            }
-        }
-
+        diskReadRate = diskRead.rate(at: totalRead)
+        diskWriteRate = diskWritten.rate(at: totalWritten)
         diskBytesRead = totalRead
         diskBytesWritten = totalWritten
-        prevDiskRead = totalRead
-        prevDiskWritten = totalWritten
-        prevTimestamp = now
     }
 
     // MARK: - Network I/O
 
     private func refreshNetworkIO() {
-        var ifaddr: UnsafeMutablePointer<ifaddrs>?
-        guard getifaddrs(&ifaddr) == 0, let firstAddr = ifaddr else { return }
-        defer { freeifaddrs(ifaddr) }
+        guard let total = Self.networkTotals() else { return }
+        netInRate = netIn.rate(at: total.received)
+        netOutRate = netOut.rate(at: total.sent)
+        netBytesIn = total.received
+        netBytesOut = total.sent
+    }
 
-        var totalIn: UInt64 = 0
-        var totalOut: UInt64 = 0
+    /// Bytes for all network interfaces since the Mac started. The other ways to
+    /// ask, `getifaddrs` and `NET_RT_IFLIST2`, start over every 4 GB for apps
+    /// that aren't Apple's.
+    private static func networkTotals() -> (received: UInt64, sent: UInt64)? {
+        var request = [CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_SYSTEM, IFMIB_IFCOUNT]
+        var count: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        guard sysctl(&request, UInt32(request.count), &count, &size, nil, 0) == 0, count > 0 else { return nil }
 
-        var cursor: UnsafeMutablePointer<ifaddrs>? = firstAddr
-        while let addr = cursor {
-            if addr.pointee.ifa_addr.pointee.sa_family == UInt8(AF_LINK) {
-                let data = unsafeBitCast(addr.pointee.ifa_data, to: UnsafeMutablePointer<if_data>.self)
-                totalIn += UInt64(data.pointee.ifi_ibytes)
-                totalOut += UInt64(data.pointee.ifi_obytes)
-            }
-            cursor = addr.pointee.ifa_next
+        var received: UInt64 = 0, sent: UInt64 = 0
+        for row in 1...count {
+            request = [CTL_NET, PF_LINK, NETLINK_GENERIC, IFMIB_IFDATA, row, IFDATA_GENERAL]
+            var interface = ifmibdata()
+            size = MemoryLayout<ifmibdata>.size
+            // Fails for a row whose interface is gone.
+            guard sysctl(&request, UInt32(request.count), &interface, &size, nil, 0) == 0 else { continue }
+            received += interface.ifmd_data.ifi_ibytes
+            sent += interface.ifmd_data.ifi_obytes
         }
-
-        let now = Date()
-        if let prevTime = prevTimestamp {
-            let elapsed = now.timeIntervalSince(prevTime)
-            if elapsed > 0 && prevNetIn > 0 {
-                netInRate = totalIn > prevNetIn ? UInt64(Double(totalIn - prevNetIn) / elapsed) : 0
-                netOutRate = totalOut > prevNetOut ? UInt64(Double(totalOut - prevNetOut) / elapsed) : 0
-            }
-        }
-
-        netBytesIn = totalIn
-        netBytesOut = totalOut
-        prevNetIn = totalIn
-        prevNetOut = totalOut
-        // Note: prevTimestamp is already set by refreshDiskIO; if disk is called first it's fine
-        if prevTimestamp == nil { prevTimestamp = now }
+        return (received, sent)
     }
 
     // MARK: - Uptime

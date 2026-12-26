@@ -15,7 +15,7 @@ xcodebuild build -project BetterFinder.xcodeproj -scheme BetterFinder -configura
 xcodebuild build -project BetterFinder.xcodeproj -scheme BetterFinder -configuration Release -quiet
 ```
 
-`Tests/run.sh` checks the copy/move logic (`TransferPlanner`, `FileOperationService`, `FileCopier`), deleting (`ItemDeleter`), compressing (`Archiver`), copying and pasting (`ClipboardService`), the preview editor's file handling (`EditedFile`) and colors (`SyntaxHighlighter`), quitting (`QuitPrompt`), git (`GitService`, `ProcessRunner`), tags (`TagService`), typing into the Terminal (`ShellPrompt`), typing passwords to tools (`PasswordPrompt`), navigation, creating, renaming, the Network list and network sign-in (`FileListViewModel`). It builds everything except the views and terminal. Nothing else has tests. No linter is configured.
+`Tests/run.sh` checks the copy/move logic (`TransferPlanner`, `FileOperationService`, `FileCopier`), deleting (`ItemDeleter`), compressing (`Archiver`), copying and pasting (`ClipboardService`), the preview editor's file handling (`EditedFile`) and colors (`SyntaxHighlighter`), quitting (`QuitPrompt`), git (`GitService`, `ProcessRunner`), the System Monitor's figures (`SystemMonitorService`), tags (`TagService`), typing into the Terminal (`ShellPrompt`), typing passwords to tools (`PasswordPrompt`), navigation, creating, renaming, the Network list and network sign-in (`FileListViewModel`). It builds everything except the views and terminal. Nothing else has tests. No linter is configured.
 
 ## Architecture
 
