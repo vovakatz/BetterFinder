@@ -7,6 +7,7 @@ struct MainContentView: View, Equatable {
 
     @State private var showNewFolderSheet = false
     @State private var showNewFileSheet = false
+    @FocusState private var hasFocus: Bool
 
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.viewModel === rhs.viewModel && lhs.isActive == rhs.isActive
@@ -57,6 +58,12 @@ struct MainContentView: View, Equatable {
         }
         .background {
             MouseDownDetector { onActivate?() }
+        }
+        // Menu commands act on the active pane, so it has to be the one that
+        // the keyboard is in.
+        .focused($hasFocus)
+        .onChange(of: hasFocus) { _, isFocused in
+            if isFocused { onActivate?() }
         }
         .sheet(isPresented: $vm.showConnectToServer) {
             ConnectToServerSheet { urlString in
@@ -190,7 +197,7 @@ private struct MouseDownDetector: NSViewRepresentable {
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard window != nil, monitor == nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] event in
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
                 guard let self, let window = self.window, event.window === window else { return event }
                 let locationInView = self.convert(event.locationInWindow, from: nil)
                 if self.bounds.contains(locationInView) {
