@@ -938,54 +938,12 @@ final class FileListViewModel {
 
     // MARK: - Compress (Zip)
 
-    func zipItems(_ urls: Set<URL>) {
+    func zipItems(_ urls: Set<URL>) async {
         guard !urls.isEmpty else { return }
-        let directory = currentURL
-        let sortedURLs = urls.sorted { $0.lastPathComponent < $1.lastPathComponent }
-
-        // Determine archive name
-        let baseName: String
-        if sortedURLs.count == 1 {
-            baseName = sortedURLs[0].deletingPathExtension().lastPathComponent
-        } else {
-            baseName = "Archive"
+        if let problem = await Archiver.compress(urls, into: currentURL) {
+            showFailure("The items couldn’t be compressed.", problem)
         }
-
-        // Deduplicate: find a unique name
-        let fm = FileManager.default
-        var archiveName = "\(baseName).zip"
-        var counter = 2
-        while fm.fileExists(atPath: directory.appendingPathComponent(archiveName).path) {
-            archiveName = "\(baseName) \(counter).zip"
-            counter += 1
-        }
-
-        let archiveURL = directory.appendingPathComponent(archiveName)
-
-        Task {
-            let result: ProcessResult
-            if sortedURLs.count == 1 {
-                // Single item: use ditto directly
-                result = await ProcessRunner.run(
-                    "/usr/bin/ditto",
-                    arguments: ["-c", "-k", "--sequesterRsrc", "--keepParent", sortedURLs[0].path, archiveURL.path]
-                )
-            } else {
-                // Multiple items: use /usr/bin/zip from the current directory
-                result = await ProcessRunner.run(
-                    "/usr/bin/zip",
-                    arguments: ["-r", "-y", archiveURL.path] + sortedURLs.map(\.lastPathComponent),
-                    currentDirectory: directory
-                )
-            }
-            if result.exitCode != 0 {
-                // zip explains some failures on stdout.
-                let message = result.stderr.isEmpty ? result.stdout : result.stderr
-                showFailure("The items couldn’t be compressed.", message.isEmpty ? "Unknown error" : message)
-            }
-
-            await reload()
-        }
+        await reload()
     }
 
     // MARK: - Drop/Move operations

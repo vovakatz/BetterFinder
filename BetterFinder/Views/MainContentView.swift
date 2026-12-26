@@ -126,7 +126,7 @@ private struct StableFileList: View, Equatable {
                 get: { viewModel.showDeleteConfirmation },
                 set: { viewModel.showDeleteConfirmation = $0 }
             ),
-            onZip: { viewModel.zipItems($0) },
+            onZip: { urls in Task { await viewModel.zipItems(urls) } },
             onToggleTag: { tag, urls in
                 Task { await viewModel.toggleTagOnSelection(tag, on: urls) }
             },
