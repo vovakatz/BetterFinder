@@ -22,7 +22,7 @@ struct FileSystemService {
         let fileSize: Int64
         let dateModified: Date?
         let kind: String
-        let tagNames: [String]
+        let tags: [FileTag]
     }
 
     func loadContents(
@@ -56,7 +56,7 @@ struct FileSystemService {
                 kind: item.kind,
                 icon: FileIconProvider.shared.placeholderIcon(isDirectory: item.isDirectory),
                 deferredIconURL: item.url,
-                tags: TagService.shared.resolve(names: item.tagNames)
+                tags: TagService.shared.resolve(item.tags)
             )
         }
     }
@@ -113,7 +113,7 @@ struct FileSystemService {
                 fileSize: Int64(values.fileSize ?? 0),
                 dateModified: values.contentModificationDate,
                 kind: values.localizedTypeDescription ?? "Unknown",
-                tagNames: values.tagNames ?? []
+                tags: values.tagNames?.isEmpty == false ? TagAttribute.read(from: url) : []
             )
         }
 

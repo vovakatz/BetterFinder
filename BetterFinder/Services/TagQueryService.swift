@@ -96,7 +96,7 @@ final class TagQueryService {
             kind: values.localizedTypeDescription ?? "Unknown",
             icon: FileIconProvider.shared.placeholderIcon(isDirectory: isDir),
             deferredIconURL: url,
-            tags: TagService.shared.resolve(names: values.tagNames ?? [])
+            tags: TagService.shared.resolve(TagAttribute.read(from: url))
         )
     }
 }

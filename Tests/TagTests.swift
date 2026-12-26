@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 private let red = FileTag(name: "Red", color: .red)
 private let blue = FileTag(name: "Blue", color: .blue)
@@ -73,4 +73,82 @@ func runTagTests() async {
         try service.toggle(red, on: files)
         check(names(files[0]) == ["Blue"] && names(files[1]).isEmpty, "choose tag: taken off all, others kept")
     }
+
+    await test("colors of custom tags") { box in
+        // A new name each time, since the app remembers colors.
+        defer { UserDefaults.standard.removeObject(forKey: "seenTagColors") }
+        let shop = "bf-tests-\(UUID().uuidString)", tag = FileTag(name: shop, color: .blue)
+        let a = try box.file("folder/a"), b = try box.file("folder/b"), c = try box.file("folder/c")
+        try saveEntries(["\(shop)\n4"], on: a)
+        // As software that knows nothing about colors saves it.
+        try saveEntries([shop, "bf-tests-plain\n0"], on: b)
+        let pane = FileListViewModel(startURL: box.url("folder"))
+        await pane.reload()
+        @MainActor func shown(_ name: String) -> [FileTag] { pane.items.first { $0.name == name }?.tags ?? [] }
+        check(shown("a") == [tag], "tag color: from the file \(shown("a"))")
+        check(shown("b") == [tag, FileTag(name: "bf-tests-plain", color: .none)], "tag color: from another file \(shown("b"))")
+        check(service.availableTags.contains(tag), "tag color: known when choosing tags")
+
+        let row = Set(pane.items.filter { $0.name == "a" }.map(\.id))
+        await pane.toggleTagOnSelection(red, on: row)
+        check(entries(a) == ["\(shop)\n4", "Red\n6"], "tag color: kept when another is added \(entries(a))")
+        check(shown("a") == [tag, red], "tag color: list keeps it \(shown("a"))")
+        await pane.toggleTagOnSelection(red, on: row)
+        check(entries(a) == ["\(shop)\n4"], "tag color: kept when another is taken off \(entries(a))")
+
+        let known = service.availableTags.first { $0.name == shop } ?? work
+        await pane.toggleTagOnSelection(known, on: [c])
+        check(entries(c) == ["\(shop)\n4"], "tag color: saved with a new file \(entries(c))")
+        let system = try URL(fileURLWithPath: c.path).resourceValues(forKeys: [.tagNamesKey, .labelNumberKey])
+        check(system.tagNames == [shop] && system.labelNumber == 4, "tag color: macOS agrees \(system.tagNames ?? []) \(system.labelNumber ?? -1)")
+
+        // What coming back to the app does.
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: nil)
+        check(service.availableTags.contains(tag), "tag color: still known after switching apps")
+        check(service.resolve([FileTag(name: shop, color: .none)]) == [tag], "tag color: filled in for a file without one")
+        try saveEntries(["\(shop)\n2"], on: c)
+        check(service.tags(for: c) == [FileTag(name: shop, color: .green)], "tag color: the file's own comes first")
+    }
+
+    await test("labels, which older software uses") { box in
+        let file = try box.file("a")
+        // The first bytes say what kind of file it is.
+        var info = [UInt8](repeating: 0, count: 32)
+        info[0] = 0x54; info[9] = 4 << 1
+        setxattr(file.path, "com.apple.FinderInfo", info, 32, 0, 0)
+        func saved() -> [UInt8] {
+            var bytes = [UInt8](repeating: 0, count: 32)
+            return getxattr(file.path, "com.apple.FinderInfo", &bytes, 32, 0, 0) == 32 ? bytes : []
+        }
+        check(names(file) == ["Blue"], "label: shown as a tag")
+        try service.toggle(red, on: [file])
+        check(names(file) == ["Blue", "Red"] && saved()[9] == 6 << 1, "label: follows the last color \(saved())")
+        try service.setTags([], on: [file])
+        check(names(file).isEmpty, "label: gone with the tags \(names(file))")
+        check(saved().first == 0x54 && saved()[9] == 0, "label: rest is kept \(saved())")
+        try service.setTags([work], on: [file])
+        check(names(file) == [work.name] && saved()[9] == 0, "label: none without a color")
+    }
+
+    await test("why a file can't be tagged") { box in
+        let file = try box.file("folder/a")
+        try box.chmod("folder/a", 0o444)
+        var messages: [String] = []
+        do { try service.toggle(red, on: [file]) } catch let error as TagWriteError { messages = error.messages }
+        check(messages.count == 1 && messages[0].contains("“a”") && messages[0].contains("permission"), "tag error: says why \(messages)")
+    }
+}
+
+private let tagsAttribute = "com.apple.metadata:_kMDItemUserTags"
+
+/// Each is a tag's name and the number of its color, on two lines.
+private func saveEntries(_ entries: [String], on file: URL) throws {
+    let data = try PropertyListSerialization.data(fromPropertyList: entries, format: .binary, options: 0)
+    _ = data.withUnsafeBytes { setxattr(file.path, tagsAttribute, $0.baseAddress, $0.count, 0, 0) }
+}
+
+private func entries(_ file: URL) -> [String] {
+    var bytes = [UInt8](repeating: 0, count: 4096)
+    let count = getxattr(file.path, tagsAttribute, &bytes, bytes.count, 0, 0)
+    return count > 0 ? (try? PropertyListSerialization.propertyList(from: Data(bytes.prefix(count)), format: nil)) as? [String] ?? [] : []
 }

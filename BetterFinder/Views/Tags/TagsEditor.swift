@@ -34,8 +34,8 @@ private struct TagsEditorContent: View {
     }
 
     private func load() {
-        let all = urls.reduce(into: Set<FileTag>()) { $0.formUnion(tagService.tags(for: $1)) }
-        tags = all.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        let all = Dictionary(urls.flatMap(tagService.tags).map { ($0.name, $0) }) { first, _ in first }
+        tags = all.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     private func save(_ newTags: [FileTag]) {

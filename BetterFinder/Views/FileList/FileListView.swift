@@ -484,8 +484,9 @@ struct FileListView: View {
 
             Divider()
 
-            let appliedToAll: Set<FileTag> = {
-                let perFile = targetURLs.map { Set(TagService.shared.tags(for: $0)) }
+            // By name, since the color saved with a file can be different.
+            let appliedToAll: Set<String> = {
+                let perFile = targetURLs.map { Set(TagService.shared.tags(for: $0).map(\.name)) }
                 guard let first = perFile.first else { return [] }
                 return perFile.dropFirst().reduce(first) { $0.intersection($1) }
             }()
@@ -497,7 +498,7 @@ struct FileListView: View {
                         Label {
                             HStack {
                                 Text(tag.name)
-                                if appliedToAll.contains(tag) {
+                                if appliedToAll.contains(tag.name) {
                                     Spacer()
                                     Image(systemName: "checkmark")
                                 }

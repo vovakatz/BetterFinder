@@ -5,7 +5,7 @@ import CoreImage
 /// macOS tag color index. Mirrors the values stored under the `l` key in
 /// the `Tags` array in `com.apple.finder` defaults, and the index Finder
 /// shows in its tag editor.
-enum TagColor: Int, CaseIterable, Hashable {
+nonisolated enum TagColor: Int, CaseIterable, Hashable {
     case none = 0
     case gray = 1
     case green = 2
@@ -81,7 +81,7 @@ enum TagColor: Int, CaseIterable, Hashable {
     private static let ciContext = CIContext()
 }
 
-struct FileTag: Hashable, Identifiable {
+nonisolated struct FileTag: Hashable, Identifiable {
     let name: String
     let color: TagColor
 

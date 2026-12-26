@@ -3,15 +3,14 @@ import AppKit
 
 /// Source of truth for the tag catalog and per-file tag I/O.
 ///
-/// The catalog (available tags, their colors, and the sidebar favorites
-/// list) is read from Finder's preferences (`com.apple.finder` defaults).
-/// BetterFinder is a read-only consumer of that catalog — users continue
-/// to manage tags in Finder Settings → Tags.
+/// Finder keeps the list of tags, and users manage it there (Settings → Tags).
+/// Only the names of its sidebar favorites are always in its preferences, so
+/// the colors of custom tags come from the files that have them.
 @Observable
 final class TagService {
     static let shared = TagService()
 
-    /// Full catalog: every tag name → its color.
+    /// Every known tag name → its color.
     private(set) var catalog: [String: TagColor] = [:]
 
     /// All known tags sorted by name. Used by the picker for autocomplete.
@@ -21,8 +20,14 @@ final class TagService {
     /// (Finder stores empty strings as separators in `FavoriteTagNames`).
     private(set) var favoriteTags: [FileTag?] = []
 
+    /// Tags seen on files, with the last color each of them had.
+    @ObservationIgnored private var seenTags: [String: TagColor]
+    private static let seenTagsKey = "seenTagColors"
+
     @MainActor
     private init() {
+        let saved = UserDefaults.standard.dictionary(forKey: Self.seenTagsKey) as? [String: Int] ?? [:]
+        seenTags = saved.compactMapValues(TagColor.init)
         loadCatalog()
         NotificationCenter.default.addObserver(
             self,
@@ -37,63 +42,49 @@ final class TagService {
         loadCatalog()
     }
 
-    /// Resolves a list of raw tag names into `FileTag` values using the catalog.
-    /// Names not in the catalog are returned with color `.none`.
-    func resolve(names: [String]) -> [FileTag] {
-        names.map { FileTag(name: $0, color: catalog[$0] ?? .none) }
+    /// Fills in the colors of tags that were saved without one, and remembers
+    /// the others for the sidebar and the tag menus.
+    func resolve(_ tags: [FileTag]) -> [FileTag] {
+        for tag in tags where tag.color != .none { remember(tag) }
+        return fillingInColors(tags)
     }
 
-    @MainActor
+    private func fillingInColors(_ tags: [FileTag]) -> [FileTag] {
+        tags.map { $0.color == .none ? FileTag(name: $0.name, color: catalog[$0.name] ?? .none) : $0 }
+    }
+
+    private func remember(_ tag: FileTag) {
+        guard catalog[tag.name] != tag.color, seenTags[tag.name] != tag.color else { return }
+        seenTags[tag.name] = tag.color
+        UserDefaults.standard.set(seenTags.mapValues(\.rawValue), forKey: Self.seenTagsKey)
+        loadCatalog()
+    }
+
     private func loadCatalog() {
         let defaults = UserDefaults(suiteName: "com.apple.finder")
 
-        // Tags: array of dicts with at least keys "n" (name, String) and
-        // "l" (color index, Int 0–7). Other keys (e.g. "p" for some
-        // metadata) are ignored.
-        var newCatalog: [String: TagColor] = [:]
+        var newCatalog = Self.defaultCatalog.merging(seenTags) { $1 }
+        // Not every version of macOS has this: array of dicts with at least
+        // keys "n" (name, String) and "l" (color index, Int 0–7).
         if let rawTags = defaults?.array(forKey: "Tags") as? [[String: Any]] {
             for entry in rawTags {
                 guard let name = entry["n"] as? String, !name.isEmpty else { continue }
-                let colorIndex = (entry["l"] as? Int) ?? 0
-                let color = TagColor(rawValue: colorIndex) ?? .none
-                newCatalog[name] = color
+                newCatalog[name] = (entry["l"] as? Int).flatMap(TagColor.init) ?? TagColor.none
             }
-        }
-
-        // Fall back to the seven Finder default tags if the catalog is empty
-        // (parse failure or fresh user with no customization).
-        if newCatalog.isEmpty {
-            newCatalog = Self.defaultCatalog
         }
 
         // FavoriteTagNames: ordered array of strings. Empty strings act as
         // separators in Finder's sidebar; we treat them the same.
-        var newFavorites: [FileTag?] = []
-        if let rawFavorites = defaults?.array(forKey: "FavoriteTagNames") as? [String] {
-            for name in rawFavorites {
-                if name.isEmpty {
-                    newFavorites.append(nil)
-                } else {
-                    let color = newCatalog[name] ?? .none
-                    newFavorites.append(FileTag(name: name, color: color))
-                }
-            }
-        }
-
-        // If no favorites configured, default to all named catalog tags.
-        if newFavorites.isEmpty {
-            newFavorites = Self.defaultCatalog.keys.sorted().map { name in
-                FileTag(name: name, color: Self.defaultCatalog[name] ?? .none)
-            }
-        }
-
-        let newAvailable = newCatalog
-            .map { FileTag(name: $0.key, color: $0.value) }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        var favoriteNames = defaults?.array(forKey: "FavoriteTagNames") as? [String] ?? []
+        if favoriteNames.isEmpty { favoriteNames = Self.defaultCatalog.keys.sorted() }
 
         catalog = newCatalog
-        availableTags = newAvailable
-        favoriteTags = newFavorites
+        availableTags = newCatalog
+            .map { FileTag(name: $0.key, color: $0.value) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        favoriteTags = favoriteNames.map { name in
+            name.isEmpty ? nil : FileTag(name: name, color: newCatalog[name] ?? .none)
+        }
     }
 
     // MARK: - Per-URL tag I/O
@@ -103,9 +94,7 @@ final class TagService {
     /// from a per-URL read failure).
     func tags(for url: URL) -> [FileTag] {
         guard url.isFileURL else { return [] }
-        let values = try? url.resourceValues(forKeys: [.tagNamesKey])
-        let names = values?.tagNames ?? []
-        return resolve(names: names)
+        return fillingInColors(TagAttribute.read(from: url))
     }
 
     /// Writes a tag set to a list of URLs.
@@ -118,8 +107,6 @@ final class TagService {
         var failures: [(URL, Error)] = []
         var successes: [URL] = []
 
-        let names = tags.map(\.name)
-
         for url in urls {
             // Non-local volumes silently fail to write tags. Detect and
             // surface as a recognizable error.
@@ -130,26 +117,16 @@ final class TagService {
             }
 
             do {
-                var mutableURL = url
-                var resourceValues = URLResourceValues()
-                resourceValues.tagNames = names
-                try mutableURL.setResourceValues(resourceValues)
-                successes.append(mutableURL)
-
-                // If the user introduced a tag name that wasn't in the
-                // catalog yet, add it with color .none so the picker and
-                // dot view can render it immediately.
-                for tag in tags where catalog[tag.name] == nil {
-                    catalog[tag.name] = tag.color
-                }
-                if !tags.isEmpty {
-                    availableTags = catalog
-                        .map { FileTag(name: $0.key, color: $0.value) }
-                        .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-                }
+                try TagAttribute.write(tags, to: url)
+                successes.append(url)
             } catch {
                 failures.append((url, error))
             }
+        }
+
+        // New ones too, so the picker suggests them.
+        if !successes.isEmpty {
+            for tag in tags where catalog[tag.name] == nil { remember(tag) }
         }
 
         if !failures.isEmpty {
@@ -195,7 +172,7 @@ final class TagService {
         try applyEdit(from: allHave ? [tag] : [], to: allHave ? [] : [tag], on: urls)
     }
 
-    /// Hardcoded fallback matching Finder's seven default color tags.
+    /// Finder's seven standard tags.
     private static let defaultCatalog: [String: TagColor] = [
         "Red":    .red,
         "Orange": .orange,
