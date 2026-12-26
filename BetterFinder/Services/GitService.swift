@@ -7,6 +7,8 @@ enum GitFileStatus: String {
     case renamed = "R"
     case untracked = "?"
     case conflicted = "U"
+    /// Such as a file replaced by a link.
+    case typeChanged = "T"
 }
 
 struct GitStatusEntry: Identifiable {
@@ -43,7 +45,12 @@ class GitService {
     var recentCommits: [GitCommitInfo] = []
     var aheadCount: Int = 0
     var behindCount: Int = 0
-    var hasRemote: Bool = false
+    /// The repo has somewhere to push the current branch to.
+    var hasRemote: Bool { pushRemote != nil }
+    var canPush: Bool {
+        // A new branch can be pushed even without commits of its own.
+        hasRemote && !recentCommits.isEmpty && (aheadCount > 0 || !hasUpstream)
+    }
     var isPushing = false
     var isCommitting = false
     /// Called with a title and git's explanation when a command fails.
@@ -51,6 +58,10 @@ class GitService {
     /// True while a repo's contents are loading.
     var isLoading = false
 
+    /// Such as "origin". Nil if there's no remote or no current branch.
+    private var pushRemote: String?
+    /// The branch is set up to push to and pull from one on the remote.
+    private var hasUpstream = false
     private var directory: URL?
     /// Goes up with every refresh, so a slow one can tell it has been replaced.
     private var refreshID = 0
@@ -85,7 +96,7 @@ class GitService {
 
         isLoading = true
         async let branch = loadBranch(at: root)
-        async let remote = loadRemoteStatus(at: root)
+        async let remote = loadRemote(at: root)
         async let status = loadStatus(at: root)
         async let log = loadLog(at: root)
         let loaded = await (branch: branch, remote: remote, status: status, log: log)
@@ -93,7 +104,8 @@ class GitService {
 
         repoRoot = root
         currentBranch = loaded.branch
-        hasRemote = loaded.remote.hasRemote
+        pushRemote = loaded.remote.name
+        hasUpstream = loaded.remote.hasUpstream
         aheadCount = loaded.remote.ahead
         behindCount = loaded.remote.behind
         statusEntries = loaded.status
@@ -108,7 +120,8 @@ class GitService {
         recentCommits = []
         aheadCount = 0
         behindCount = 0
-        hasRemote = false
+        pushRemote = nil
+        hasUpstream = false
     }
 
     // MARK: - Write Operations
@@ -122,7 +135,8 @@ class GitService {
     func unstage(_ entry: GitStatusEntry) async {
         // A staged rename is two changes: the new name added, the old one deleted.
         let paths = [entry.path, entry.originalPath].compactMap(\.self)
-        await write(["--literal-pathspecs", "reset", "HEAD", "--"] + paths, failure: "“\(entry.path)” couldn’t be unstaged.")
+        // Without naming HEAD, which doesn't exist before the first commit.
+        await write(["--literal-pathspecs", "reset", "--"] + paths, failure: "“\(entry.path)” couldn’t be unstaged.")
     }
 
     func stageAll() async {
@@ -130,7 +144,7 @@ class GitService {
     }
 
     func unstageAll() async {
-        await write(["reset", "HEAD"], failure: "The changes couldn’t be unstaged.")
+        await write(["reset"], failure: "The changes couldn’t be unstaged.")
     }
 
     func commit(message: String) async -> Bool {
@@ -143,7 +157,12 @@ class GitService {
         guard let root = repoRoot else { return }
         isPushing = true
         _ = await lastWrite?.value
-        let result = await runGit(["push"], at: root)
+        var arguments = ["push"]
+        if !hasUpstream, let pushRemote {
+            // In full, since a tag can have the same name.
+            arguments += ["--set-upstream", pushRemote, "refs/heads/\(currentBranch)"]
+        }
+        let result = await runGit(arguments, at: root)
         isPushing = false
         await finishWrite(result, failure: "The commits couldn’t be pushed.")
     }
@@ -183,23 +202,47 @@ class GitService {
         return URL(fileURLWithPath: output)
     }
 
+    /// "HEAD" if no branch is checked out.
     private func loadBranch(at root: URL) async -> String {
-        let (output, exitCode) = await gitOutput(["rev-parse", "--abbrev-ref", "HEAD"], at: root)
-        guard exitCode == 0 else { return "HEAD" }
-        return output.isEmpty ? "HEAD" : output
+        // Unlike `rev-parse`, this knows the name before the first commit.
+        let (output, _) = await gitOutput(["symbolic-ref", "--quiet", "HEAD"], at: root)
+        let prefix = "refs/heads/"
+        return output.hasPrefix(prefix) ? String(output.dropFirst(prefix.count)) : "HEAD"
     }
 
-    private func loadRemoteStatus(at root: URL) async -> (hasRemote: Bool, ahead: Int, behind: Int) {
-        // Check if a remote tracking branch exists
-        let (upstream, upstreamExit) = await gitOutput(
-            ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
-            at: root
-        )
-        guard upstreamExit == 0, !upstream.isEmpty else { return (false, 0, 0) }
+    private struct RemoteStatus {
+        var name: String?
+        var hasUpstream = false
+        var ahead = 0
+        var behind = 0
+    }
 
-        let (ahead, _) = await gitOutput(["rev-list", "--count", "@{u}..HEAD"], at: root)
-        let (behind, _) = await gitOutput(["rev-list", "--count", "HEAD..@{u}"], at: root)
-        return (true, Int(ahead) ?? 0, Int(behind) ?? 0)
+    private func loadRemote(at root: URL) async -> RemoteStatus {
+        let branch = await loadBranch(at: root)
+        guard branch != "HEAD", let remote = await remoteForPushing(branch, at: root) else { return RemoteStatus() }
+
+        func count(_ range: [String]) async -> Int {
+            Int(await gitOutput(["rev-list", "--count"] + range, at: root).0) ?? 0
+        }
+        // Fails if there's none, or if it was deleted from the remote.
+        let (_, exitCode) = await gitOutput(["rev-parse", "--verify", "--quiet", "@{upstream}"], at: root)
+        guard exitCode == 0 else {
+            return RemoteStatus(name: remote, ahead: await count(["HEAD", "--not", "--remotes=\(remote)"]))
+        }
+        let ahead = await count(["@{upstream}..HEAD"])
+        let behind = await count(["HEAD..@{upstream}"])
+        return RemoteStatus(name: remote, hasUpstream: true, ahead: ahead, behind: behind)
+    }
+
+    /// The remote set for the branch or repo, or else "origin", or the first.
+    private func remoteForPushing(_ branch: String, at root: URL) async -> String? {
+        let remotes = await gitOutput(["remote"], at: root).0.split(separator: "\n").map(String.init)
+        guard remotes.count > 1 else { return remotes.first }
+        for setting in ["branch.\(branch).pushRemote", "remote.pushDefault", "branch.\(branch).remote"] {
+            let (name, _) = await gitOutput(["config", "--get", setting], at: root)
+            if remotes.contains(name) { return name }
+        }
+        return remotes.contains("origin") ? "origin" : remotes.first
     }
 
     private static let conflictCodes: Set = ["DD", "AU", "UD", "UA", "DU", "AA", "UU"]
@@ -266,6 +309,7 @@ class GitService {
         case "D": return .deleted
         case "R": return .renamed
         case "U": return .conflicted
+        case "T": return .typeChanged
         case "?": return .untracked
         default: return nil
         }

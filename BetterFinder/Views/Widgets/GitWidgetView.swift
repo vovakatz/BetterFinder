@@ -212,7 +212,7 @@ struct GitWidgetView: View {
                         }
                     }
                     .controlSize(.small)
-                    .disabled(gitService.aheadCount == 0 || gitService.isPushing)
+                    .disabled(!gitService.canPush || gitService.isPushing)
                 }
             }
         }
@@ -294,6 +294,7 @@ struct GitWidgetView: View {
         case .renamed: return .blue
         case .untracked: return .gray
         case .conflicted: return .purple
+        case .typeChanged: return .orange
         }
     }
 }

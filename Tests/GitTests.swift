@@ -142,13 +142,17 @@ func runGitTests() async {
         let git = GitService()
 
         async let first: Void = git.refresh(for: slow)
-        await Task.yield()
+        // Or the other one could start first.
+        await waitUntil { git.isLoading }
+        check(git.isLoading, "left repo: first is loading")
         await git.refresh(for: fast)
         await first
         check(git.recentCommits.first?.message == "start fast" && git.statusEntries.isEmpty, "left repo: newer one kept")
 
         async let second: Void = git.refresh(for: slow)
-        await Task.yield()
+        // Or the other one could start first.
+        await waitUntil { git.isLoading }
+        check(git.isLoading, "left repo: second is loading")
         await git.refresh(for: plain)
         await second
         check(git.repoRoot == nil && git.statusEntries.isEmpty && !git.isLoading, "left repo: cleared outside a repo")
@@ -174,5 +178,89 @@ func runGitTests() async {
         check(failures.count == 1 && failures.first?.title == "The commits couldn’t be pushed.", "failed push: reported once")
         check(git.aheadCount == 1 && !git.isPushing, "failed push: still ahead")
         check((failures.first?.message.count ?? 0) <= 1001, "failed push: message kept short")
+    }
+
+    await test("git push of a new branch") { box in
+        let repo = try await makeRepo(box, "new-branch")
+        _ = await sh("git init -q --bare ../remote.git", in: repo)
+        let git = GitService()
+        var failures: [String] = []
+        git.onFailure = { failures.append($0 + " " + $1) }
+        await git.refresh(for: repo)
+        check(!git.hasRemote && !git.canPush, "new branch: nowhere to push to")
+
+        // The first push of a new repo.
+        _ = await sh("git remote add origin ../remote.git", in: repo)
+        await git.refresh(for: repo)
+        check(git.hasRemote && git.canPush && git.aheadCount == 1, "new branch: first push of a repo \(git.aheadCount)")
+        await git.push()
+        var remote = await sh("git -C ../remote.git log --format=%s main; git rev-parse --abbrev-ref @{u}", in: repo)
+        check(remote.stdout == "start new-branch\norigin/main\n" && failures.isEmpty, "new branch: pushed and set up \(remote.stdout) \(failures)")
+        check(!git.canPush && git.aheadCount == 0, "new branch: nothing left to push")
+
+        // A tag of the same name mustn't get in the way.
+        _ = await sh("git checkout -q -b feature/x && git tag feature/x && echo b > b && git add . && git commit -q -m two && echo c > c && git add . && git commit -q -m three", in: repo)
+        await git.refresh(for: repo)
+        check(git.currentBranch == "feature/x" && git.canPush && git.aheadCount == 2, "new branch: two commits \(git.currentBranch) \(git.aheadCount)")
+        await git.push()
+        remote = await sh("git -C ../remote.git log --format=%s refs/heads/feature/x; git rev-parse --abbrev-ref @{u}", in: repo)
+        check(remote.stdout == "three\ntwo\nstart new-branch\norigin/feature/x\n" && failures.isEmpty, "new branch: pushed to its own \(remote.stdout) \(failures)")
+        _ = await sh("echo d > d && git add . && git commit -q -m four", in: repo)
+        await git.refresh(for: repo)
+        check(git.canPush && git.aheadCount == 1, "new branch: ahead of its own")
+        await git.push()
+        check(!git.canPush && failures.isEmpty, "new branch: later pushes work \(failures)")
+
+        // A branch can be pushed before it has commits of its own.
+        _ = await sh("git checkout -q -b empty", in: repo)
+        await git.refresh(for: repo)
+        check(git.canPush && git.aheadCount == 0, "new branch: without commits of its own")
+
+        // Its upstream was deleted, such as after a merge.
+        _ = await sh("git checkout -q feature/x && git push -q origin --delete refs/heads/feature/x", in: repo)
+        await git.refresh(for: repo)
+        check(git.canPush, "new branch: upstream is gone")
+        await git.push()
+        remote = await sh("git -C ../remote.git rev-parse --verify -q refs/heads/feature/x", in: repo)
+        check(remote.exitCode == 0 && failures.isEmpty, "new branch: pushed again \(failures)")
+
+        _ = await sh("git remote rename origin work && git checkout -q -b other", in: repo)
+        await git.refresh(for: repo)
+        await git.push()
+        remote = await sh("git rev-parse --abbrev-ref @{u}", in: repo)
+        check(remote.stdout == "work/other\n" && failures.isEmpty, "new branch: remote with another name \(remote.stdout) \(failures)")
+
+        _ = await sh("git checkout -q --detach", in: repo)
+        await git.refresh(for: repo)
+        check(!git.canPush && git.currentBranch == "HEAD", "new branch: no branch, nothing to push")
+    }
+
+    await test("git before the first commit") { box in
+        let repo = try box.folder("unborn")
+        _ = await sh("git init -q -b trunk . && git config user.name Test && git config user.email test@example.com && git config commit.gpgsign false && git config core.hooksPath .git/hooks && git init -q --bare ../remote.git && git remote add origin ../remote.git && touch a b", in: repo)
+        let git = GitService()
+        var failures: [String] = []
+        git.onFailure = { failures.append($0 + " " + $1) }
+        await git.refresh(for: repo)
+        check(git.currentBranch == "trunk", "first commit: branch name “\(git.currentBranch)”")
+        check(!git.canPush, "first commit: nothing to push yet")
+        await git.stageAll()
+        check(git.stagedEntries.count == 2, "first commit: staged")
+        if let first = git.stagedEntries.first { await git.unstage(first) }
+        check(git.stagedEntries.count == 1 && failures.isEmpty, "first commit: one unstaged \(failures)")
+        await git.unstageAll()
+        check(git.stagedEntries.isEmpty && failures.isEmpty, "first commit: all unstaged \(failures)")
+        await stage("a", git)
+        let committed = await git.commit(message: "one")
+        check(committed && git.canPush, "first commit: made \(failures)")
+    }
+
+    await test("git status of a file replaced by a link") { box in
+        let repo = try await makeRepo(box, "type")
+        _ = await sh("echo b > other && git add . && git commit -q -m two && rm first.txt other && ln -s x first.txt && ln -s x other && git add other", in: repo)
+        let git = GitService()
+        await git.refresh(for: repo)
+        check(git.unstagedEntries.map { $0.status.rawValue + $0.path } == ["Tfirst.txt"], "replaced by a link: listed \(git.unstagedEntries)")
+        check(git.stagedEntries.map { $0.status.rawValue + $0.path } == ["Tother"], "replaced by a link: staged \(git.stagedEntries)")
     }
 }
