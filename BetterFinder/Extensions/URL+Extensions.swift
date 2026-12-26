@@ -5,11 +5,11 @@ extension URL {
         FileManager.default.displayName(atPath: path(percentEncoded: false))
     }
 
-    var isDirectory: Bool {
+    nonisolated var isDirectory: Bool {
         (try? resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
     }
 
-    var isPackage: Bool {
+    nonisolated var isPackage: Bool {
         (try? resourceValues(forKeys: [.isPackageKey]))?.isPackage == true
     }
 

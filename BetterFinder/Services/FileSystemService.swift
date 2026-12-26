@@ -1,6 +1,51 @@
 import Foundation
 import UniformTypeIdentifiers
 
+/// What's read about a file in the background, to make a `FileItem` from.
+nonisolated struct ListedFile: SortableFile, Sendable {
+    let url: URL
+    let name: String
+    let isDirectory: Bool
+    let isPackage: Bool
+    let isHidden: Bool
+    let fileSize: Int64
+    let dateModified: Date?
+    let kind: String
+    let tags: [FileTag]
+
+    /// Nil if there's nothing at `url`.
+    init?(of url: URL) {
+        guard let values = try? url.resourceValues(forKeys: FileSystemService.resourceKeys) else { return nil }
+        self.url = url
+        name = values.name ?? url.lastPathComponent
+        isPackage = values.isPackage ?? false
+        isDirectory = values.isDirectory == true && !isPackage
+        isHidden = values.isHidden ?? false
+        fileSize = Int64(values.fileSize ?? 0)
+        dateModified = values.contentModificationDate
+        kind = values.localizedTypeDescription ?? "Unknown"
+        tags = values.tagNames?.isEmpty == false ? TagAttribute.read(from: url) : []
+    }
+}
+
+extension FileItem {
+    init(_ file: ListedFile) {
+        self.init(
+            id: file.url,
+            name: file.name,
+            isDirectory: file.isDirectory,
+            isPackage: file.isPackage,
+            isHidden: file.isHidden,
+            fileSize: file.fileSize,
+            dateModified: file.dateModified,
+            kind: file.kind,
+            icon: FileIconProvider.shared.placeholderIcon(isDirectory: file.isDirectory),
+            deferredIconURL: file.url,
+            tags: TagService.shared.resolve(file.tags)
+        )
+    }
+}
+
 struct FileSystemService {
     nonisolated static let resourceKeys: Set<URLResourceKey> = [
         .nameKey,
@@ -12,18 +57,6 @@ struct FileSystemService {
         .localizedTypeDescriptionKey,
         .tagNamesKey,
     ]
-
-    private nonisolated struct LoadedFileMetadata: SortableFile, Sendable {
-        let url: URL
-        let name: String
-        let isDirectory: Bool
-        let isPackage: Bool
-        let isHidden: Bool
-        let fileSize: Int64
-        let dateModified: Date?
-        let kind: String
-        let tags: [FileTag]
-    }
 
     func loadContents(
         of url: URL,
@@ -46,21 +79,7 @@ struct FileSystemService {
             }
         }
 
-        return metadata.map { item in
-            FileItem(
-                id: item.url,
-                name: item.name,
-                isDirectory: item.isDirectory,
-                isPackage: item.isPackage,
-                isHidden: item.isHidden,
-                fileSize: item.fileSize,
-                dateModified: item.dateModified,
-                kind: item.kind,
-                icon: FileIconProvider.shared.placeholderIcon(isDirectory: item.isDirectory),
-                deferredIconURL: item.url,
-                tags: TagService.shared.resolve(item.tags)
-            )
-        }
+        return metadata.map { FileItem($0) }
     }
 
     /// Whether a folder's contents differ from what was loaded. False if it
@@ -93,7 +112,7 @@ struct FileSystemService {
         showHiddenFiles: Bool,
         sortedBy criteria: SortCriteria,
         onlyImages: Bool
-    ) throws -> [LoadedFileMetadata] {
+    ) throws -> [ListedFile] {
         let fm = FileManager.default
         var contents = try fm.contentsOfDirectory(
             at: url,
@@ -104,26 +123,7 @@ struct FileSystemService {
             contents = contents.filter { (try? $0.resourceValues(forKeys: [.contentTypeKey]))?.contentType?.conforms(to: .image) == true }
         }
 
-        let items: [LoadedFileMetadata] = contents.compactMap { url in
-            guard let values = try? url.resourceValues(forKeys: Self.resourceKeys) else {
-                return nil
-            }
-            let isDir = values.isDirectory ?? false
-            let isPackage = values.isPackage ?? false
-            return LoadedFileMetadata(
-                url: url,
-                name: values.name ?? url.lastPathComponent,
-                isDirectory: isDir && !isPackage,
-                isPackage: isPackage,
-                isHidden: values.isHidden ?? false,
-                fileSize: Int64(values.fileSize ?? 0),
-                dateModified: values.contentModificationDate,
-                kind: values.localizedTypeDescription ?? "Unknown",
-                tags: values.tagNames?.isEmpty == false ? TagAttribute.read(from: url) : []
-            )
-        }
-
-        return criteria.sort(items)
+        return criteria.sort(contents.compactMap { ListedFile(of: $0) })
     }
 
     /// The size of everything in a folder or package, hidden files included.

@@ -43,6 +43,11 @@ struct MainContentView: View, Equatable {
             )
             Divider()
 
+            if !vm.searchText.isEmpty, vm.canSearchSubfolders {
+                SearchScopeBar(viewModel: viewModel)
+                Divider()
+            }
+
             StableFileList(viewModel: viewModel)
         }
         .overlay(alignment: .top) {
@@ -105,6 +110,10 @@ private struct StableFileList: View, Equatable {
             onOpen: { viewModel.openItems($0, clicked: $1) },
             onOpenWith: { viewModel.openFiles($0, with: $1) },
             onQuickLook: { viewModel.perform(.quickLook) },
+            hasSearch: !viewModel.searchFilter.isEmpty,
+            isSearching: viewModel.isSearching,
+            isShowingFound: viewModel.isShowingFound,
+            onShowInFolder: { viewModel.showInFolder($0) },
             onToggleExpand: { viewModel.toggleExpanded($0) },
             viewMode: viewModel.viewMode,
             onCopy: { viewModel.copyItems($0) },

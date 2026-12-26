@@ -6,7 +6,9 @@ struct FileRowView: View {
     let sizeWidth: CGFloat
     let kindWidth: CGFloat
     var depth: Int = 0
+    var location: String?
     var isExpanded: Bool = false
+    /// Nil if it can't be opened in the list.
     var onToggleExpand: (() -> Void)?
     var isRenaming: Bool = false
     var resolveDeferredIcon: Bool = true
@@ -15,11 +17,22 @@ struct FileRowView: View {
     var onCancelRename: () -> Void = {}
     var onNameHover: ((Bool) -> Void)?
 
+    private var name: some View {
+        Text(item.name)
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .fontWeight(item.isDirectory ? .bold : .regular)
+            .foregroundStyle(item.isHidden ? .gray : .primary)
+            .layoutPriority(1)
+            .contentShape(Rectangle())
+            .onHover { onNameHover?($0) }
+    }
+
     var body: some View {
         HStack(spacing: 0) {
             HStack(spacing: 6) {
-                if item.isDirectory, item.url.isFileURL {
-                    Button { onToggleExpand?() } label: {
+                if item.isDirectory, item.url.isFileURL, let onToggleExpand {
+                    Button { onToggleExpand() } label: {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(.secondary)
@@ -47,14 +60,24 @@ struct FileRowView: View {
                     .frame(height: 18)
                 } else {
                     HStack(spacing: 4) {
-                        Text(item.name)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                            .fontWeight(item.isDirectory ? .bold : .regular)
-                            .foregroundStyle(item.isHidden ? .gray : .primary)
+                        if let location {
+                            // The name comes first in a narrow column.
+                            ViewThatFits(in: .horizontal) {
+                                HStack(spacing: 8) {
+                                    name
+                                    Text(location)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                        .foregroundStyle(.secondary)
+                                        .frame(minWidth: 0, idealWidth: min(50, CGFloat(location.count) * 7), alignment: .leading)
+                                }
+                                name
+                            }
                             .layoutPriority(1)
-                            .contentShape(Rectangle())
-                            .onHover { onNameHover?($0) }
+                            .help(location)
+                        } else {
+                            name
+                        }
                         Spacer(minLength: 4)
                         TagDotsView(tags: item.tags)
                     }

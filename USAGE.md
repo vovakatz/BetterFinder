@@ -316,6 +316,20 @@ Use wildcard characters for more precise filtering:
 
 When wildcards are present, the pattern is matched against the full filename (anchored match). Without wildcards, the text is treated as a substring search.
 
+### Searching Subfolders
+
+While there's text in the search bar, a bar above the list lets you choose where to look:
+
+- **This Folder** filters the list.
+- **Subfolders** also finds everything in the folders under it, at any depth. BetterFinder remembers the choice.
+
+Results appear as they're found, the nearest first, and each one shows which subfolder it's in. If a long name leaves no room for that, point at the name to see it. Right-click one and choose **Show in Enclosing Folder** to go there. The list keeps up with changes, though in a very big folder that can take up to a minute.
+
+- It works on any disk, since it goes through the files itself instead of using Spotlight.
+- Hidden files and folders are searched only while they're shown. Links and the contents of packages, such as apps, are left out.
+- Other disks, and the folders where macOS keeps other apps' data (`Library/Containers` and `Library/Group Containers`), are searched only if you start in them.
+- The first 10,000 results are shown.
+
 ### Clearing Search
 
 - Click the **X** button that appears on the right side of the search bar.

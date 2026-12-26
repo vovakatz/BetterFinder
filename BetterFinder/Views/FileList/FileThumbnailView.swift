@@ -3,6 +3,7 @@ import QuickLookThumbnailing
 
 struct FileThumbnailView: View {
     let item: FileItem
+    var location: String?
     let isSelected: Bool
     var isRenaming: Bool = false
     @Binding var renameText: String
@@ -43,7 +44,14 @@ struct FileThumbnailView: View {
                     .onHover { onNameHover?($0) }
             }
 
-            if !item.isDirectory {
+            if let location {
+                Text(location)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(location)
+            } else if !item.isDirectory {
                 Text(item.fileSizeDisplay)
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)

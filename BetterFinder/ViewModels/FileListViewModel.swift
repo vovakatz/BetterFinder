@@ -16,6 +16,8 @@ enum ErrorAction {
 struct DisplayItem: Identifiable {
     let fileItem: FileItem
     let depth: Int
+    /// The subfolder it's in, for something found there.
+    var location: String?
     var id: URL { fileItem.id }
 }
 
@@ -88,6 +90,7 @@ final class FileListViewModel {
             withMutation(keyPath: \.searchFilter) {
                 _searchFilter = newValue
             }
+            searchSubfolders()
             rebuildDisplayItems()
         }
     }
@@ -201,15 +204,26 @@ final class FileListViewModel {
     private(set) var itemToReveal: RevealedItem?
 
     private func rebuildDisplayItems() {
-        let filter = _searchFilter
-        let filtered = filter.isEmpty ? items : items.filter { matchesSearch($0.name) }
+        if let found {
+            // macOS may list a folder's contents without the links in its own path.
+            let roots = [currentURL.path, currentURL.fullyResolvedPath].map { $0 == "/" ? $0 : $0 + "/" }
+            displayItems = found.map { item in
+                let folder = item.url.deletingLastPathComponent().path
+                let root = roots.first(where: folder.hasPrefix)
+                return DisplayItem(fileItem: item, depth: 0, location: root.map { String(folder.dropFirst($0.count)) })
+            }
+            deselectHiddenItems()
+            return
+        }
+        let pattern = NamePattern(_searchFilter)
+        let filtered = pattern.isBlank ? items : items.filter { pattern.matches($0.name) }
         var result: [DisplayItem] = []
         func addItems(_ items: [FileItem], depth: Int) {
             for item in items {
                 result.append(DisplayItem(fileItem: item, depth: depth))
                 if item.isDirectory, expandedFolders.contains(item.url),
                    let children = childItems[item.url] {
-                    let filteredChildren = filter.isEmpty ? children : children.filter { matchesSearch($0.name) }
+                    let filteredChildren = pattern.isBlank ? children : children.filter { pattern.matches($0.name) }
                     addItems(filteredChildren, depth: depth + 1)
                 }
             }
@@ -225,29 +239,6 @@ final class FileListViewModel {
         guard !_selectedItems.isEmpty else { return }
         let visible = _selectedItems.intersection(displayItems.lazy.map(\.id))
         if visible.count != _selectedItems.count { selectedItems = visible }
-    }
-
-    private func matchesSearch(_ name: String) -> Bool {
-        let pattern = searchFilter.trimmingCharacters(in: .whitespaces)
-        guard !pattern.isEmpty else { return true }
-
-        // Convert glob pattern to regex:
-        // - If no wildcards present, treat as *pattern* (substring match)
-        // - Otherwise, anchor the glob pattern
-        let hasWildcard = pattern.contains("*") || pattern.contains("?")
-        let glob = hasWildcard ? pattern : "*\(pattern)*"
-
-        // Convert glob to regex: escape regex-special chars, then replace glob wildcards
-        var regex = NSRegularExpression.escapedPattern(for: glob)
-        regex = regex.replacingOccurrences(of: "\\*", with: ".*")
-        regex = regex.replacingOccurrences(of: "\\?", with: ".")
-        regex = "^" + regex + "$"
-
-        guard let re = try? NSRegularExpression(pattern: regex, options: .caseInsensitive) else {
-            // Fallback: simple case-insensitive contains
-            return name.localizedCaseInsensitiveContains(pattern)
-        }
-        return re.firstMatch(in: name, range: NSRange(name.startIndex..., in: name)) != nil
     }
 
     var currentURL: URL { navigationState.currentURL }
@@ -316,6 +307,7 @@ final class FileListViewModel {
         searchText = ""
         searchDebounceTask?.cancel()
         _searchFilter = ""
+        searchSubfolders()
         selectedItems.removeAll()
         expandedFolders.removeAll()
         childItems.removeAll()
@@ -485,6 +477,126 @@ final class FileListViewModel {
         }
     }
 
+    // MARK: - Searching subfolders
+
+    /// Whether to search everything under the folder too.
+    var searchesSubfolders = AppSettings.shared.searchesSubfolders {
+        didSet {
+            guard searchesSubfolders != oldValue else { return }
+            AppSettings.shared.searchesSubfolders = searchesSubfolders
+            searchSubfolders()
+            rebuildDisplayItems()
+        }
+    }
+    var canSearchSubfolders: Bool { isShowingFolder }
+    /// What was found in the folder and under it. Nil if the list shows the
+    /// folder itself.
+    private var found: [FileItem]?
+    var isShowingFound: Bool { found != nil }
+    /// More is still coming.
+    private(set) var isSearching = false
+    /// Not everything that was found is shown.
+    private(set) var foundTooMany = false
+    @ObservationIgnored private var searchTask: Task<Void, Never>?
+    @ObservationIgnored private var nextSearchTask: Task<Void, Never>?
+    /// How long the last search took, and when the next one may start.
+    @ObservationIgnored private var earliestNextSearch = Date.distantPast
+
+    /// Starts over with what's in the search field now.
+    private func searchSubfolders() {
+        searchTask?.cancel()
+        nextSearchTask?.cancel()
+        searchTask = nil
+        nextSearchTask = nil
+        let pattern = NamePattern(_searchFilter)
+        guard searchesSubfolders, canSearchSubfolders, !pattern.isBlank else {
+            if found != nil { found = nil }
+            isSearching = false
+            foundTooMany = false
+            return
+        }
+        // Something to look at right away.
+        found = (found ?? items).filter { pattern.matches($0.name) }
+        isSearching = true
+        runSearch(for: pattern)
+    }
+
+    private func runSearch(for pattern: NamePattern) {
+        let order = sortCriteria, start = Date.now
+        let search = FolderSearch(folder: currentURL, pattern: pattern, includesHidden: showHiddenFiles, order: order)
+        // Something that was found before may not have come up again yet.
+        let isFirst = isSearching
+        let previous = found ?? []
+        searchTask = Task { [weak self] in
+            for await update in search.updates() {
+                guard !Task.isCancelled, let self else { return }
+                guard isFirst || update.isComplete else { continue }
+                let known = Dictionary((found ?? []).map { ($0.id, $0) }) { first, _ in first }
+                var items = update.files.map { file in
+                    let item = FileItem(file)
+                    return known[item.id].flatMap { $0 == item ? $0 : nil } ?? item
+                }
+                var needsSorting = sortCriteria != order
+                if !update.isComplete {
+                    let ids = Set(items.map(\.id))
+                    let missing = previous.filter { !ids.contains($0.id) }
+                    items += missing
+                    needsSorting = needsSorting || !missing.isEmpty
+                }
+                found = needsSorting ? sortCriteria.sort(items) : items
+                foundTooMany = update.foundTooMany
+                if update.isComplete {
+                    isSearching = false
+                    searchTask = nil
+                    earliestNextSearch = .now + min(10 * Date.now.timeIntervalSince(start), 60)
+                }
+                rebuildDisplayItems()
+            }
+        }
+    }
+
+    /// Brings the results up to date after something has changed. In a big
+    /// folder that's not at once, or it could go on searching all the time.
+    private func searchAgain() {
+        guard found != nil, nextSearchTask == nil else { return }
+        nextSearchTask = Task { [weak self] in
+            while let self, searchTask != nil || earliestNextSearch > .now {
+                try? await Task.sleep(for: .milliseconds(searchTask != nil ? 100 : 1000 * max(0, earliestNextSearch.timeIntervalSinceNow)))
+                guard !Task.isCancelled else { return }
+            }
+            guard !Task.isCancelled, let self, found != nil else { return }
+            nextSearchTask = nil
+            runSearch(for: NamePattern(_searchFilter))
+        }
+    }
+
+    /// Does what can be done without searching again: removes results that are
+    /// gone, and adds `newItem` if it matches.
+    private func updateFound(adding newItem: URL?) async {
+        guard let urls = found?.map(\.url) else { return }
+        let (gone, new) = await Task.detached(priority: .userInitiated) {
+            (Set(urls.filter { !$0.itemExists }), newItem.flatMap { ListedFile(of: $0) })
+        }.value
+        guard var items = found else { return }
+        items.removeAll { gone.contains($0.url) || $0.url == new?.url }
+        if let new, NamePattern(_searchFilter).matches(new.name) { items = sortCriteria.sort(items + [FileItem(new)]) }
+        found = items
+        searchAgain()
+    }
+
+    /// Opens the folder that a result is in, and selects it there.
+    func showInFolder(_ url: URL) {
+        let folder = url.deletingLastPathComponent()
+        if isShowing(folder) {
+            searchText = ""
+            searchFilter = ""
+        } else {
+            navigate(to: folder)
+        }
+        itemToSelect = url
+        if !isLoading { Task { await selectNewItem() } }
+    }
+
     // MARK: - Menu bar
 
     /// The selected files, in the order they're listed.
@@ -536,6 +648,7 @@ final class FileListViewModel {
                 settings.showHiddenFiles = (current == appDefault) ? nil : current
             }
         }
+        searchSubfolders()
         Task { await refresh() }
     }
 
@@ -552,6 +665,10 @@ final class FileListViewModel {
             FolderViewSettingsStore.shared.update(for: currentURL.path) { settings in
                 settings.sortCriteria = (current == appDefault) ? nil : current
             }
+        }
+        if let found {
+            self.found = sortCriteria.sort(found)
+            rebuildDisplayItems()
         }
         Task { await refresh() }
     }
@@ -837,7 +954,7 @@ final class FileListViewModel {
         guard !isTagView, currentURL.isFileURL, changeRefreshTask == nil else { return }
         if let folders {
             let open = ([currentURL] + expandedFolders).lazy.filter(\.isFileURL).map(\.fullyResolvedPath)
-            guard open.contains(where: folders.contains) else { return }
+            guard open.contains(where: folders.contains) || found != nil && folders.contains(where: isSearched) else { return }
         }
         // A file that's being written changes all the time, so not at once.
         changeRefreshTask = Task { [weak self] in
@@ -846,6 +963,12 @@ final class FileListViewModel {
             self.changeRefreshTask = nil
             await self.refresh()
         }
+    }
+
+    /// Whether a search looks in this folder. Hidden ones change all the time.
+    private func isSearched(_ folder: String) -> Bool {
+        let library = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library").path
+        return showHiddenFiles || !(folder.contains("/.") || folder == library || folder.hasPrefix(library + "/"))
     }
 
     /// Brings the list up to date without taking it off the screen, so folders
@@ -886,6 +1009,10 @@ final class FileListViewModel {
             }
         }
         guard !isOutdated() else { return }
+        if found != nil {
+            await updateFound(adding: newItem)
+            guard !isOutdated() else { return }
+        }
         rebuildDisplayItems()
         contentVersion += 1
         updateExpandedMonitors()

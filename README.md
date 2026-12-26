@@ -60,6 +60,7 @@ A powerful, feature-rich macOS file manager built with SwiftUI. BetterFinder bri
 
 - **Glob pattern matching** — supports `*` and `?` wildcards for powerful file filtering
 - **Substring matching** — plain text searches match anywhere in filenames (case-insensitive)
+- **Subfolders** — search only the open folder, or everything under it too
 - **Debounced input** — 250ms delay prevents excessive filtering during typing
 - **Auto-clear on navigation** — search resets when changing directories
 - **Per-pane search** — applies to the currently active pane only

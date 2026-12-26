@@ -30,6 +30,7 @@ final class AppSettings {
         static let defaultViewMode = "settings.general.defaultViewMode"
         static let terminalBundleID = "settings.general.terminalBundleID"
         static let confirmBeforeMoveOrCopy = "settings.general.confirmBeforeMoveOrCopy"
+        static let searchesSubfolders = "search.includesSubfolders"
     }
 
     var showHiddenFilesByDefault: Bool {
@@ -68,8 +69,15 @@ final class AppSettings {
         didSet { UserDefaults.standard.set(confirmBeforeMoveOrCopy, forKey: Keys.confirmBeforeMoveOrCopy) }
     }
 
+    /// What was chosen for the last search.
+    var searchesSubfolders: Bool {
+        didSet { UserDefaults.standard.set(searchesSubfolders, forKey: Keys.searchesSubfolders) }
+    }
+
     private init() {
         let defaults = UserDefaults.standard
+
+        self.searchesSubfolders = defaults.bool(forKey: Keys.searchesSubfolders)
 
         self.showHiddenFilesByDefault = defaults.bool(forKey: Keys.showHiddenFilesByDefault)
 

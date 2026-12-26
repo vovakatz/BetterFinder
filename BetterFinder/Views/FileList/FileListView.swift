@@ -38,6 +38,12 @@ struct FileListView: View {
     let onOpen: (Set<FileItem.ID>, FileItem.ID?) -> Void
     var onOpenWith: (Set<URL>, URL) -> Void = { _, _ in }
     var onQuickLook: () -> Void = {}
+    /// Something is in the search field.
+    var hasSearch = false
+    var isSearching = false
+    /// The list has items from subfolders.
+    var isShowingFound = false
+    var onShowInFolder: (URL) -> Void = { _ in }
     let onToggleExpand: (FileItem) -> Void
     var viewMode: ViewMode = .list
 
@@ -268,6 +274,9 @@ struct FileListView: View {
             Text("No files tagged \(tagName).")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
+        } else if hasSearch {
+            Text(isSearching ? "Searching…" : "Nothing found")
+                .foregroundStyle(.secondary)
         } else {
             VStack(spacing: 8) {
                 Image(systemName: "folder")
@@ -296,7 +305,8 @@ struct FileListView: View {
                     kindWidth: effWidths.kind,
                     expandedFolders: expandedFolders,
                     renamingURL: renamingURL,
-                    canDrop: isShowingFolder
+                    canDrop: isShowingFolder,
+                    canExpand: !isShowingFound
                 ),
                 actions: rowActions,
                 renameText: $renameText
@@ -353,6 +363,7 @@ struct FileListView: View {
                 ForEach(displayItems) { displayItem in
                     FileThumbnailView(
                         item: displayItem.fileItem,
+                        location: displayItem.location,
                         isSelected: selection.contains(displayItem.id),
                         isRenaming: renamingURL == displayItem.id,
                         renameText: $renameText,
@@ -490,6 +501,10 @@ struct FileListView: View {
                         onOpenWith(targetURLs, app)
                     }
                 }
+            }
+
+            if isShowingFound, targetURLs.count == 1, let url = targetURLs.first {
+                Button("Show in Enclosing Folder") { onShowInFolder(url) }
             }
 
             Button("Show in Finder") {
@@ -846,6 +861,7 @@ private struct FileListRowInputs: Equatable {
     let expandedFolders: Set<URL>
     let renamingURL: URL?
     let canDrop: Bool
+    let canExpand: Bool
 }
 
 /// What a row can do. A class because SwiftUI compares it by identity, while a
@@ -878,8 +894,9 @@ private struct FileListRows: View {
                 sizeWidth: inputs.sizeWidth,
                 kindWidth: inputs.kindWidth,
                 depth: displayItem.depth,
-                isExpanded: inputs.expandedFolders.contains(displayItem.fileItem.url),
-                onToggleExpand: { actions.toggleExpand(displayItem.fileItem) },
+                location: displayItem.location,
+                isExpanded: inputs.canExpand && inputs.expandedFolders.contains(displayItem.fileItem.url),
+                onToggleExpand: inputs.canExpand ? { actions.toggleExpand(displayItem.fileItem) } : nil,
                 isRenaming: inputs.renamingURL == displayItem.id,
                 resolveDeferredIcon: resolveDeferredIcons,
                 renameText: $renameText,
