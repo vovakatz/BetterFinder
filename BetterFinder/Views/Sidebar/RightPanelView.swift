@@ -6,6 +6,7 @@ struct RightPanelView: View {
     @Binding var topWidget: WidgetType
     @Binding var bottomWidget: WidgetType
     @Binding var splitFraction: Double
+    let terminals: WindowTerminals
 
     @State private var dragStartFraction: Double?
 
@@ -14,7 +15,7 @@ struct RightPanelView: View {
             let topHeight = max(50, geo.size.height * CGFloat(splitFraction))
             let bottomHeight = max(50, geo.size.height - topHeight - 5)
             VStack(spacing: 0) {
-                WidgetSlotView(widgetType: $topWidget, selectedURLs: $selectedItems, currentDirectory: currentDirectory)
+                WidgetSlotView(widgetType: $topWidget, selectedURLs: $selectedItems, currentDirectory: currentDirectory, terminal: terminals.rightTop)
                     .frame(height: topHeight)
                 Rectangle()
                     .fill(Color(nsColor: .separatorColor))
@@ -41,7 +42,7 @@ struct RightPanelView: View {
                             NSCursor.pop()
                         }
                     }
-                WidgetSlotView(widgetType: $bottomWidget, selectedURLs: $selectedItems, currentDirectory: currentDirectory)
+                WidgetSlotView(widgetType: $bottomWidget, selectedURLs: $selectedItems, currentDirectory: currentDirectory, terminal: terminals.rightBottom)
                     .frame(height: bottomHeight)
             }
         }

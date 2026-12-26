@@ -109,7 +109,8 @@ BetterFinder includes seven swappable widget panels that can be placed in the ri
 - **Auto-sync** — terminal automatically `cd`s to match the file browser's current directory
 - **9 built-in themes** — Default, 12-bit Rainbow, Aardvark Blue, Adventure, Adventure Time, Belafonte Night, Chester, Cutie Pro, Flat
 - **Theme persistence** — selected theme saved across sessions
-- **Clear button** — quick terminal clear
+- **Clear button** — clears the terminal without interrupting a running command
+- **Keeps running** — hiding the panel doesn't end the shell or what it's running
 
 #### Git Widget
 - **Repository detection** — automatically identifies git repositories

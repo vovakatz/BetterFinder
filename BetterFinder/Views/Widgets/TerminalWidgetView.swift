@@ -2,15 +2,14 @@ import SwiftUI
 
 struct TerminalWidgetView: View {
     let currentDirectory: URL
+    @Bindable var session: TerminalSession
     @Binding var widgetType: WidgetType
-    @State private var session = TerminalSession()
     @AppStorage("terminalTheme") private var theme: TerminalTheme = .default
-    @State private var pathFollowing: Bool = false
 
     var body: some View {
         VStack(spacing: 0) {
             WidgetHeaderView(widgetType: $widgetType, leadingButtons: {
-                Toggle("Auto Sync", isOn: $pathFollowing)
+                Toggle("Auto Sync", isOn: $session.isFollowing)
                     .toggleStyle(.checkbox)
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
@@ -45,20 +44,7 @@ struct TerminalWidgetView: View {
             })
             .fixedSize(horizontal: false, vertical: true)
 
-            TerminalEmulatorView(session: session, initialDirectory: currentDirectory, theme: theme)
-        }
-        .onChange(of: currentDirectory) { _, newVal in
-            if pathFollowing {
-                session.changeDirectory(to: newVal)
-            }
-        }
-        .onChange(of: pathFollowing) { _, isFollowing in
-            if isFollowing {
-                session.changeDirectory(to: currentDirectory)
-            }
-        }
-        .onDisappear {
-            session.stop()
+            TerminalEmulatorView(session: session, currentDirectory: currentDirectory, theme: theme)
         }
     }
 }

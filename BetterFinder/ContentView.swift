@@ -76,6 +76,7 @@ struct ContentView: View {
     @State private var sidebarVM = SidebarViewModel()
     @State private var sidebarSelection: URL? = AppSettings.shared.initialURL()
     @State private var layout = WindowLayout()
+    @State private var terminals = WindowTerminals()
     @State private var fileOperationQueue = FileOperationQueue()
     @State private var showDualPane: Bool = false
     @State private var dualPaneSplitFraction: Double = 0.5
@@ -174,7 +175,8 @@ struct ContentView: View {
                                     get: { activeVM.selectedItems },
                                     set: { activeVM.selectedItems = $0 }
                                 ),
-                                widgetType: $layout.bottomPanelWidget
+                                widgetType: $layout.bottomPanelWidget,
+                                terminal: terminals.bottom
                             )
                             .frame(height: effectiveBottomHeight)
                         }
@@ -194,7 +196,8 @@ struct ContentView: View {
                     currentDirectory: activeVM.currentURL,
                     topWidget: $layout.rightTopWidget,
                     bottomWidget: $layout.rightBottomWidget,
-                    splitFraction: $layout.rightPanelSplitFraction
+                    splitFraction: $layout.rightPanelSplitFraction,
+                    terminals: terminals
                 )
                 .frame(width: min(CGFloat(layout.rightPanelWidth), rightPanelMaxWidth))
             }
@@ -304,6 +307,9 @@ struct ContentView: View {
             case .refresh:
                 activeVM.refreshNow()
             }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { notification in
+            if let window = notification.object as? NSWindow, window === fileListVM.hostWindow { terminals.end() }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             fileListVM.retryIfNetworkDenied()

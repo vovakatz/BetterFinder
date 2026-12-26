@@ -493,6 +493,47 @@ static NSDraggingSession *driverBeginDrag(NSView *self, SEL _cmd, NSArray<NSDrag
 
 // Logs what the app hands to macOS instead of opening it, so a run shows what would
 // have opened without launching Preview or Finder and losing focus to them.
+static BOOL isTerminal(NSView *view) {
+    return [view conformsToProtocol:@protocol(NSTextInputClient)] && [NSStringFromClass(view.class) containsString:@"TerminalView"];
+}
+
+static NSView *firstTerminal(NSView *view) {
+    if (isTerminal(view)) return view;
+    for (NSView *subview in view.subviews) {
+        NSView *found = firstTerminal(subview);
+        if (found) return found;
+    }
+    return nil;
+}
+
+static NSPasteboard *stand_in;
+static NSPasteboard *driverGeneralPasteboard(id self, SEL _cmd) { return stand_in; }
+
+// The terminal only gives out its text by copying it. This keeps the copy off
+// the developer's clipboard.
+static void logTerminal(NSView *root) {
+    NSView *terminal = firstTerminal(root);
+    if (!terminal) {
+        logLine(@"terminal: none is showing");
+        return;
+    }
+    stand_in = [NSPasteboard pasteboardWithUniqueName];
+    Method general = class_getClassMethod(NSPasteboard.class, @selector(generalPasteboard));
+    IMP original = method_setImplementation(general, (IMP)driverGeneralPasteboard);
+    [terminal performSelector:@selector(selectAll:) withObject:nil];
+    [terminal performSelector:@selector(copy:) withObject:nil];
+    method_setImplementation(general, original);
+    NSString *text = [stand_in stringForType:NSPasteboardTypeString] ?: @"";
+    [stand_in releaseGlobally];
+    NSMutableArray *lines = [NSMutableArray array];
+    for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
+        [lines addObject:[line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet]];
+    }
+    while (lines.count && [lines.lastObject length] == 0) [lines removeLastObject];
+    logLine(@"terminal: %lu lines", (unsigned long)lines.count);
+    for (NSString *line in lines) logLine(@"  | %@", line);
+}
+
 static BOOL driverOpenURL(id self, SEL _cmd, NSURL *url) {
     logLine(@"workspace open: %@", url.isFileURL ? url.path : url.absoluteString);
     return YES;
@@ -537,9 +578,14 @@ static void runStep(NSString *line) {
         if ([responder isKindOfClass:NSTextView.class]) {
             [(NSTextView *)responder insertText:rest replacementRange:((NSTextView *)responder).selectedRange];
             logLine(@"type \"%@\"", rest);
+        } else if ([responder isKindOfClass:NSView.class] && isTerminal((NSView *)responder)) {
+            [(id<NSTextInputClient>)responder insertText:rest replacementRange:NSMakeRange(NSNotFound, 0)];
+            logLine(@"type \"%@\" in the terminal", rest);
         } else {
             logLine(@"WARNING: type dropped \"%@\", focus is on %@", rest, NSStringFromClass(responder.class));
         }
+    } else if ([command isEqual:@"terminal"]) {
+        logTerminal(mainWindow().contentView);
     } else if ([command isEqual:@"drag"]) {
         if (!getenv("DRIVER_FAVORITES")) {
             logLine(@"ERROR: drag refused, the sidebar shows real favorites; pass --favorites to run");

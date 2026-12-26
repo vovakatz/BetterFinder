@@ -88,4 +88,64 @@ func runShellTests() async {
         check(await folder(of: shell, box) == target.fullyResolvedPath, "cd to an odd name: in the new folder")
         check(box.names("start").count == 1 && box.names("start/\(target.lastPathComponent)").isEmpty, "cd to an odd name: nothing run \(box.names("start"))")
     }
+
+    // Also how a shell ends when it's told to while something runs in it.
+    for (name, command) in [("nothing", ""), ("a program", "sleep 987\n"), ("a loop", "while :; do sleep 987; done\n"),
+                            ("a background program", "sleep 987 &\n"), ("a stopped program", "sleep 987\n\u{1a}"),
+                            ("a full-screen program", "vi\n")] {
+        await test("ending a shell that runs \(name)") { box in
+            let shell = Shell(in: box.root)
+            await waitUntil { shell.isAtPrompt }
+            var isEnded = false
+            ShellProcess.whenEnded(shell.pid) { isEnded = true }
+            for (i, part) in command.split(separator: "\u{1a}").enumerated() where i == 0 {
+                shell.type(String(part))
+                await waitUntil { !children(of: shell.pid).isEmpty }
+                try await Task.sleep(for: .milliseconds(150))
+            }
+            if command.hasSuffix("\u{1a}") {
+                shell.type("\u{1a}")
+                await waitUntil { shell.isAtPrompt }
+            }
+            let programs = children(of: shell.pid)
+            check(command.isEmpty == programs.isEmpty && !isEnded, "ending with \(name): it runs \(programs)")
+
+            ShellProcess.hangUp(shell.pid)
+            await waitUntil { isEnded && programs.allSatisfy { !isAlive($0) } }
+            check(isEnded, "ending with \(name): shell ended")
+            check(programs.allSatisfy { !isAlive($0) }, "ending with \(name): program ended")
+            check(kill(shell.pid, 0) == -1, "ending with \(name): nothing left of the shell")
+            for pid in programs + [shell.pid] where isAlive(pid) { kill(pid, SIGKILL) }
+            close(shell.terminal)
+        }
+    }
+
+    await test("noticing that a shell ended") { box in
+        let shell = Shell(in: box.root)
+        await waitUntil { shell.isAtPrompt }
+        var count = 0
+        ShellProcess.whenEnded(shell.pid) { count += 1 }
+        try await Task.sleep(for: .milliseconds(200))
+        check(count == 0, "shell end: not while it runs")
+        shell.type("exit\n")
+        await waitUntil { count > 0 }
+        check(count == 1 && kill(shell.pid, 0) == -1, "shell end: noticed once, and nothing is left of it \(count)")
+        // Such as one that ended before anyone asked.
+        ShellProcess.whenEnded(shell.pid) { count += 1 }
+        await waitUntil { count > 1 }
+        check(count == 2, "shell end: noticed if it's already gone")
+        close(shell.terminal)
+    }
+}
+
+private func children(of pid: pid_t) -> [pid_t] {
+    var pids = [pid_t](repeating: 0, count: 64)
+    let count = proc_listchildpids(pid, &pids, Int32(pids.count * MemoryLayout<pid_t>.size))
+    return Array(pids.prefix(Int(max(count, 0)))).filter { $0 > 0 }
+}
+
+private func isAlive(_ pid: pid_t) -> Bool {
+    var info = proc_bsdinfo()
+    let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+    return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size && info.pbi_status != UInt32(SZOMB)
 }

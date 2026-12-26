@@ -517,7 +517,7 @@ Previews the selected file inline within the widget.
 
 A full terminal emulator embedded in BetterFinder, powered by SwiftTerm.
 
-**The terminal runs `/bin/zsh`** as a login shell, starting in the current pane's directory.
+**The terminal runs `/bin/zsh`** as a login shell, starting in the current pane's directory. When you type `exit`, a new shell starts.
 
 **Controls in the widget header:**
 
@@ -525,11 +525,11 @@ A full terminal emulator embedded in BetterFinder, powered by SwiftTerm.
 |---|---|---|
 | **Auto Sync** checkbox | Left side | When enabled, the terminal automatically runs `cd` to match the file browser's current directory whenever you navigate. Toggling it on immediately syncs to the current directory. |
 | **Theme picker** (palette icon) | Left side | Opens a dropdown of 9 built-in color themes. The active theme has a checkmark. Selecting a theme applies it immediately. |
-| **Clear** (trash icon) | Right side | Clears the terminal screen. |
+| **Clear** (trash icon) | Right side | Clears the terminal screen and everything that has scrolled away. A running command isn't interrupted. |
 
 **Available themes:** Default, 12-bit Rainbow, Aardvark Blue, Adventure, Adventure Time, Belafonte Night, Chester, Cutie Pro, Flat.
 
-The selected theme is saved and restored between sessions. The terminal session is stopped when the widget is hidden or removed.
+The selected theme is saved and restored between sessions. The shell and what it's running keep going while the panel is hidden or shows another widget. They end when you close the window or quit BetterFinder.
 
 ---
 
