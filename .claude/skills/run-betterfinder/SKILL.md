@@ -46,7 +46,7 @@ A window appears on the real screen and takes focus for the length of the run.
 | `rclick <x> <y>` | Opens the context menu. |
 | `move <x> <y>` | Hover over a point. Required before `dclick`, and before clicking a name to rename it. |
 | `dclick <x> <y>` | Double click. |
-| `mdrag <x1> <y1> <x2> <y2>` | Press, drag, and release, such as a panel divider. Takes about half a second. |
+| `mdrag <x1> <y1> <x2> <y2>` | Press, drag, and release, such as a panel divider. Takes about half a second. Dragging files doesn't start a real drag: it logs `drag begins` and what it carries. |
 | `key <name> [cmd] [shift] [opt] [ctrl]` | A character, or `return`, `escape`, `tab`, `delete`, `up`, `down`, `left`, `right`. |
 | `type <text>` | Insert text into the focused field, or warn if no text field has focus. |
 | `menu [submenu]` | Log the items of the open context menu, or of one of its submenus. |
@@ -68,6 +68,7 @@ A window appears on the real screen and takes focus for the length of the run.
 | `windows` | Log the app's windows, with titles, and the run loop mode. |
 | `activate` | Take focus back from another app. Wait about 0.25 seconds after it. |
 | `scroll <x> <y> <points>` | Scroll the scroll view under a point down by that many points. Negative scrolls up. |
+| `menubar <menu>` | List a menu bar menu's items, such as `menubar Edit`, with their shortcuts and which are disabled. |
 | `mainmenu <title>` | Choose a menu bar item. Use `key q cmd` to quit: choosing Quit here blocks the prompt about unsaved edits. |
 | `usewindow <title>` | Make later steps act on the window with this title. `usewindow popover` picks the open popover, `usewindow sheet` picks the open sheet (such as New File), and `usewindow main` goes back. Browser windows all have an empty title, so `usewindow #2` picks the second one opened. |
 | `default <key>` | Log a stored setting. Blank means it was never set. |

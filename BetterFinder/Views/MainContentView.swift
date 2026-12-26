@@ -103,6 +103,7 @@ private struct StableFileList: View, Equatable {
         FileListView(
             displayItems: viewModel.displayItems,
             itemToReveal: viewModel.itemToReveal,
+            keyboardRequest: viewModel.keyboardRequest,
             sortCriteria: viewModel.sortCriteria,
             isLoading: viewModel.isLoading,
             errorMessage: viewModel.errorMessage,
@@ -176,7 +177,8 @@ private struct StableFileList: View, Equatable {
     }
 }
 
-private struct MouseDownDetector: NSViewRepresentable {
+/// Notices clicks on a view without taking them.
+struct MouseDownDetector: NSViewRepresentable {
     var onMouseDown: () -> Void
 
     func makeNSView(context: Context) -> MouseDownNSView {

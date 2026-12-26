@@ -28,16 +28,7 @@ struct BetterFinderApp: App {
                 }
                 .keyboardShortcut(.delete, modifiers: .command)
             }
-            CommandGroup(replacing: .textEditing) {
-                Button("Select All") {
-                    if MenuCommand.isTyping {
-                        NSApp.sendAction(#selector(NSResponder.selectAll(_:)), to: nil, from: nil)
-                    } else {
-                        MenuCommand.selectAll.send()
-                    }
-                }
-                .keyboardShortcut("a", modifiers: .command)
-            }
+            CommandGroup(replacing: .textEditing) {}
         }
 
         Settings {
@@ -64,6 +55,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard QuitPrompt.isNeeded else { return .terminateNow }
         Task { sender.reply(toApplicationShouldTerminate: await QuitPrompt.prepareToQuit()) }
         return .terminateLater
+    }
+}
+
+/// Comes last in a window's responder chain, so the Edit menu's Select All ends
+/// up here unless a text field or list that has the keyboard takes it.
+final class WindowResponder: NSResponder, NSMenuItemValidation {
+    private static var key = 0
+
+    static func attach(to window: NSWindow) {
+        guard objc_getAssociatedObject(window, &key) == nil else { return }
+        let responder = WindowResponder()
+        // The responder chain doesn't keep it alive.
+        objc_setAssociatedObject(window, &key, responder, .OBJC_ASSOCIATION_RETAIN)
+        responder.nextResponder = window.nextResponder
+        window.nextResponder = responder
+    }
+
+    override func selectAll(_ sender: Any?) {
+        MenuCommand.selectAll.send()
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        !MenuCommand.isTyping
     }
 }
 

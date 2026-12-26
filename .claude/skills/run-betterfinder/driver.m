@@ -478,6 +478,19 @@ static void measureStall(double seconds) {
 
 // MARK: - Opening files
 
+// A real drag would follow the user's mouse, so this only logs what it would carry.
+static NSDraggingSession *driverBeginDrag(NSView *self, SEL _cmd, NSArray<NSDraggingItem *> *items, NSEvent *event, id source) {
+    logLine(@"drag begins with %lu item(s)", items.count);
+    for (NSDraggingItem *item in items) {
+        id writer = item.item;
+        NSPasteboard *pasteboard = [NSPasteboard pasteboardWithUniqueName];
+        [pasteboard writeObjects:@[writer]];
+        logLine(@"  %@", [NSURL URLFromPasteboard:pasteboard].path ?: [writer description]);
+        [pasteboard releaseGlobally];
+    }
+    return [NSDraggingSession new];
+}
+
 // Logs what the app hands to macOS instead of opening it, so a run shows what would
 // have opened without launching Preview or Finder and losing focus to them.
 static BOOL driverOpenURL(id self, SEL _cmd, NSURL *url) {
@@ -554,6 +567,13 @@ static void runStep(NSString *line) {
         logLine(@"activate");
     } else if ([command isEqual:@"scroll"]) {
         scrollAt(args[0].doubleValue, args[1].doubleValue, args[2].doubleValue);
+    } else if ([command isEqual:@"menubar"]) {
+        NSMenu *menu = nil;
+        for (NSMenuItem *item in NSApp.mainMenu.itemArray) if ([item.submenu.title isEqual:rest]) menu = item.submenu;
+        [menu update];
+        for (NSMenuItem *item in menu.itemArray) {
+            if (!item.isSeparatorItem && !item.isHidden) logLine(@"menubar: %@%@ [%@]", item.title, item.isEnabled ? @"" : @" (disabled)", item.keyEquivalent);
+        }
     } else if ([command isEqual:@"mainmenu"]) {
         if (!chooseMenuItem(NSApp.mainMenu, rest)) logLine(@"WARNING: no menu bar item titled \"%@\"", rest);
     } else if ([command isEqual:@"usewindow"]) {
@@ -686,6 +706,7 @@ __attribute__((constructor)) static void start(void) {
     steps = lines;
 
     method_setImplementation(class_getInstanceMethod(NSWorkspace.class, @selector(openURL:)), (IMP)driverOpenURL);
+    method_setImplementation(class_getInstanceMethod(NSView.class, @selector(beginDraggingSessionWithItems:event:source:)), (IMP)driverBeginDrag);
 
     [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil
                                                 usingBlock:^(NSNotification *note) { openMenu = note.object; }];

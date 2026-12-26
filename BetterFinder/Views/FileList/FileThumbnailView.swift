@@ -55,6 +55,7 @@ struct FileThumbnailView: View {
             RoundedRectangle(cornerRadius: 8)
                 .fill(isSelected ? Color.accentColor.opacity(0.2) : Color.clear)
         )
+        .contentShape(Rectangle())
         .task(id: item.id) {
             await loadThumbnail()
         }

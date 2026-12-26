@@ -180,6 +180,10 @@ final class FileListViewModel {
     }
 
     private(set) var displayItems: [DisplayItem] = []
+    /// Changes each time the list should get the keyboard.
+    private(set) var keyboardRequest = 0
+    func takeKeyboard() { keyboardRequest += 1 }
+
     /// What the list should scroll to.
     private(set) var itemToReveal: RevealedItem?
 

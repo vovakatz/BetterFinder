@@ -15,7 +15,7 @@ xcodebuild build -project BetterFinder.xcodeproj -scheme BetterFinder -configura
 xcodebuild build -project BetterFinder.xcodeproj -scheme BetterFinder -configuration Release -quiet
 ```
 
-`Tests/run.sh` checks the copy/move logic (`TransferPlanner`, `FileOperationService`, `FileCopier`), deleting (`ItemDeleter`), compressing (`Archiver`), copying and pasting (`ClipboardService`), the preview editor's file handling (`EditedFile`) and colors (`SyntaxHighlighter`), quitting (`QuitPrompt`), git (`GitService`, `ProcessRunner`), the System Monitor's figures (`SystemMonitorService`), tags (`TagService`), typing into the Terminal (`ShellPrompt`), typing passwords to tools (`PasswordPrompt`), navigation, creating, renaming, the Network list and network sign-in (`FileListViewModel`). It builds everything except the views and terminal. Nothing else has tests. No linter is configured.
+`Tests/run.sh` checks the copy/move logic (`TransferPlanner`, `FileOperationService`, `FileCopier`), deleting (`ItemDeleter`), compressing (`Archiver`), copying and pasting (`ClipboardService`), the preview editor's file handling (`EditedFile`) and colors (`SyntaxHighlighter`), quitting (`QuitPrompt`), git (`GitService`, `ProcessRunner`), the System Monitor's figures (`SystemMonitorService`), tags (`TagService`), typing into the Terminal (`ShellPrompt`), typing passwords to tools (`PasswordPrompt`), selecting in gallery view (`GridSelection`), navigation, creating, renaming, the Network list and network sign-in (`FileListViewModel`). It builds everything except the views and terminal. Nothing else has tests. No linter is configured.
 
 ## Architecture
 
@@ -42,7 +42,7 @@ HSplitView
 
 **Widgets** are swappable panels (defined by `WidgetType` enum): Terminal, Preview (QuickLook), Info, Git, Images, Clipboard, System Monitor. Each rendered via `WidgetSlotView`.
 
-**Data flow:** `ContentView` owns layout state. Each pane gets its own `FileListViewModel`. All windows share one `ClipboardService`, which follows the system clipboard and is injected via SwiftUI environment. Use `.onCommand` for Copy and Cut: `.onCopyCommand` writes to the clipboard again afterwards. Menu bar commands reach the active pane of the front window through `MenuCommand`. Directory changes are monitored in real-time using `DispatchSourceFileSystemObject`.
+**Data flow:** `ContentView` owns layout state. Each pane gets its own `FileListViewModel`. All windows share one `ClipboardService`, which follows the system clipboard and is injected via SwiftUI environment. Use `.onCommand` for Copy and Cut: `.onCopyCommand` writes to the clipboard again afterwards. The file list keeps the keyboard while a folder loads and gets it back after a click in the sidebar (`takeKeyboard()`). Menu bar commands reach the active pane of the front window through `MenuCommand`. Directory changes are monitored in real-time using `DispatchSourceFileSystemObject`.
 
 ## Dependencies
 

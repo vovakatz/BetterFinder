@@ -28,6 +28,7 @@ enum FileListLayout {
 struct FileListView: View {
     let displayItems: [DisplayItem]
     var itemToReveal: RevealedItem? = nil
+    var keyboardRequest = 0
     let sortCriteria: SortCriteria
     let isLoading: Bool
     let errorMessage: String?
@@ -82,6 +83,9 @@ struct FileListView: View {
     @State private var renameText = ""
     @State private var showTagPicker: Bool = false
     @State private var tagPickerAnchor: Set<URL> = []
+    @State private var gridSelection = GridSelection()
+    @State private var gridWidth: CGFloat = 0
+    @FocusState private var hasKeyboard: Bool
     var tagQueryEmptyStateName: String? = nil
 
     var body: some View {
@@ -91,6 +95,12 @@ struct FileListView: View {
         let _ = doubleClickProxy.updateDoubleClickAction { [displayItems, onOpen] row in
             doubleClickProxy.cancelPendingRename()
             renamingURL = nil
+            if viewMode == .thumbnails {
+                let opened = gridSelection.doubleClick(selected: selBinding.wrappedValue)
+                selBinding.wrappedValue = opened.items
+                onOpen(opened.items, opened.clicked)
+                return
+            }
             let clicked = row.flatMap { displayItems.indices.contains($0) ? displayItems[$0].id : nil }
             onOpen(selBinding.wrappedValue, clicked)
         }
@@ -126,12 +136,7 @@ struct FileListView: View {
                     Divider()
                 }
 
-                if isLoading {
-                    Color.clear
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .overlay { ProgressView() }
-                        .onDrop(of: [.fileURL], delegate: PaneDropDelegate(onDrop: onDrop))
-                } else if let error = errorMessage {
+                if let error = errorMessage, !isLoading {
                     Color.clear
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .overlay {
@@ -152,20 +157,44 @@ struct FileListView: View {
                         .onDrop(of: [.fileURL], delegate: PaneDropDelegate(onDrop: onDrop))
                 } else {
                     ScrollViewReader { scroller in
+                        // Also while loading and for an empty folder, for the
+                        // keyboard focus, Paste and the context menu.
                         Group {
-                            if viewMode == .list || displayItems.isEmpty {
-                                // An empty folder needs the list too, for its
-                                // keyboard focus, Paste and context menu.
+                            if viewMode == .list {
                                 listView(effWidths: effWidths)
-                                    .overlay {
-                                        if displayItems.isEmpty { emptyMessage.allowsHitTesting(false) }
-                                    }
                             } else {
-                                thumbnailGridView
+                                thumbnailGridView(scroller: scroller)
                             }
+                        }
+                        .focused($hasKeyboard)
+                        .overlay {
+                            Group {
+                                if isLoading {
+                                    ProgressView()
+                                } else if displayItems.isEmpty {
+                                    emptyMessage
+                                }
+                            }
+                            .allowsHitTesting(false)
                         }
                         .onChange(of: itemToReveal) { _, item in
                             if let item { scroller.scrollTo(item.id) }
+                        }
+                        .onChange(of: keyboardRequest) { hasKeyboard = true }
+                        .onChange(of: renamingURL) { _, renaming in
+                            guard renaming == nil else { return }
+                            DispatchQueue.main.async {
+                                // Unless the rename ended with a click on something
+                                // that has the keyboard now.
+                                guard let window = NSApp.keyWindow, window.firstResponder === window else { return }
+                                hasKeyboard = true
+                            }
+                        }
+                        .onChange(of: viewMode) {
+                            // Could also be a folder with its own view that
+                            // the terminal went to.
+                            guard !MenuCommand.isTyping else { return }
+                            DispatchQueue.main.async { hasKeyboard = true }
                         }
                     }
                 }
@@ -300,11 +329,18 @@ struct FileListView: View {
         }
     }
 
-    private var thumbnailGridView: some View {
+    private static let thumbnailWidth: CGFloat = 120
+    private static let thumbnailSpacing: CGFloat = 8
+
+    private var gridColumns: Int {
+        Int((gridWidth + Self.thumbnailSpacing) / (Self.thumbnailWidth + Self.thumbnailSpacing))
+    }
+
+    private func thumbnailGridView(scroller: ScrollViewProxy) -> some View {
         ScrollView {
             LazyVGrid(
-                columns: [GridItem(.adaptive(minimum: 120))],
-                spacing: 8
+                columns: [GridItem(.adaptive(minimum: Self.thumbnailWidth), spacing: Self.thumbnailSpacing)],
+                spacing: Self.thumbnailSpacing
             ) {
                 ForEach(displayItems) { displayItem in
                     FileThumbnailView(
@@ -316,12 +352,8 @@ struct FileListView: View {
                         onCancelRename: { cancelRename() },
                         onNameHover: { handleNameHover($0, for: displayItem.id) }
                     )
-                    .onTapGesture {
-                        selection = [displayItem.id]
-                    }
-                    .draggable(displayItem.fileItem.url) {
-                        FileDragPreview(item: displayItem.fileItem)
-                    }
+                    .onTapGesture { clickThumbnail(displayItem.id) }
+                    .draggable(containerItemID: displayItem.id)
                     .itemDropDestination(item: displayItem, onDropIntoFolder: onDropIntoFolder, onDrop: onDrop)
                     .tag(displayItem.id)
                     .contextMenu {
@@ -330,8 +362,19 @@ struct FileListView: View {
                     }
                 }
             }
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { gridWidth = $0 }
             .padding(8)
         }
+        .dragContainer(for: URL.self, itemID: \.self) { (ids: [URL]) in ids }
+        .dragContainerSelection(Array(selection))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            hasKeyboard = true
+            gridSelection.clickBackground()
+            selection = []
+        }
+        .focusable()
+        .focusEffectDisabled()
         .paneDropTarget(onDrop: onDrop)
         .onHover { doubleClickProxy.isHovered = $0 }
         .onKeyPress(.return) {
@@ -339,6 +382,21 @@ struct FileListView: View {
                 return .ignored
             }
             openSelected()
+            return .handled
+        }
+        .onKeyPress(keys: [.leftArrow, .rightArrow, .upArrow, .downArrow]) { press in
+            guard renamingURL == nil, press.modifiers.isDisjoint(with: [.command, .option, .control]) else { return .ignored }
+            let direction: GridSelection.Direction = switch press.key {
+            case .leftArrow: .left
+            case .rightArrow: .right
+            case .upArrow: .up
+            default: .down
+            }
+            if let moved = gridSelection.move(direction, extending: press.modifiers.contains(.shift), columns: gridColumns,
+                                              in: displayItems.map(\.id), selected: selection) {
+                selection = moved.selected
+                scroller.scrollTo(moved.current)
+            }
             return .handled
         }
         .modifier(clipboardCommands)
@@ -349,6 +407,13 @@ struct FileListView: View {
                 commitRename(for: renaming)
             }
         }
+    }
+
+    private func clickThumbnail(_ id: FileItem.ID) {
+        let modifiers = NSApp.currentEvent?.modifierFlags ?? []
+        hasKeyboard = true
+        selection = gridSelection.click(id, toggling: modifiers.contains(.command), extending: modifiers.contains(.shift),
+                                        in: displayItems.map(\.id), selected: selection)
     }
 
     @ViewBuilder
@@ -666,6 +731,11 @@ private class DoubleClickProxy {
             let view = event.window?.contentView?.hitTest(event.locationInWindow)
             // In a name that's being edited, they place the cursor or select a word.
             if view is NSTextView || (view as? NSTextField)?.isEditable == true { return event }
+            // These only change the selection.
+            guard event.modifierFlags.isDisjoint(with: [.command, .shift]) else {
+                self.cancelPendingRename()
+                return event
+            }
             if event.clickCount == 2 {
                 self.cancelPendingRename()
                 self.onDoubleClick?(Self.row(of: view, at: event))

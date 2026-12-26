@@ -129,6 +129,11 @@ struct ContentView: View {
                     }
                 )
                     .frame(width: CGFloat(layout.leftSidebarWidth))
+                    .background {
+                        // As in Finder, so that shortcuts and arrow keys work in
+                        // the folder that was clicked. The click itself comes first.
+                        MouseDownDetector { DispatchQueue.main.async { activeVM.takeKeyboard() } }
+                    }
                 VerticalDragHandle(width: $layout.leftSidebarWidth, minWidth: 100, maxWidth: 300, leadingEdge: true)
             }
             VStack(spacing: 0) {
@@ -270,6 +275,7 @@ struct ContentView: View {
         .background(WindowReader { window in
             fileListVM.hostWindow = window
             secondFileListVM.hostWindow = window
+            if let window { WindowResponder.attach(to: window) }
         })
         .environment(ClipboardService.shared)
         .task {
@@ -277,6 +283,7 @@ struct ContentView: View {
             secondFileListVM.clipboardService = .shared
             fileListVM.fileOperationQueue = fileOperationQueue
             secondFileListVM.fileOperationQueue = fileOperationQueue
+            activeVM.takeKeyboard()
             await fileListVM.reload()
         }
         .onReceive(NotificationCenter.default.publisher(for: MenuCommand.notification)) { notification in

@@ -156,11 +156,14 @@ The file list monitors the current directory (and all expanded subdirectories) f
 
 ## Selecting Files
 
-- **Single click** a row to select it.
+- **Single click** an item to select it.
 - **Cmd+click** to toggle individual items in the selection.
 - **Shift+click** to select a range of items.
 - **Cmd+A** to select all displayed items.
+- **Arrow keys** to move the selection, with **Shift** to extend it.
 - **Click the background** (empty area) to deselect all.
+
+These work in both list and thumbnail view. Dragging one of several selected items drags all of them.
 
 In thumbnail view, selected items are highlighted with an accent-colored tint.
 
@@ -639,7 +642,8 @@ Monitoring starts when the widget appears and stops automatically when it is hid
 | Cmd+A | Select all items in the active pane |
 | Cmd+Delete | Move selected items to Trash |
 | Cmd+K | Connect to Server |
-| Return | Open selected item (navigate into folder or open file) |
+| Arrow keys | Move the selection. Hold Shift to extend it |
+| Return | Open selected items (navigate into folder or open files) |
 
 ### In Rename Mode
 
