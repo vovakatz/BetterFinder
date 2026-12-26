@@ -111,6 +111,7 @@ private struct StableFileList: View, Equatable {
             expandedFolders: viewModel.expandedFolders,
             onSort: { viewModel.toggleSort(by: $0) },
             onOpen: { viewModel.openItems($0, clicked: $1) },
+            onOpenWith: { viewModel.openFiles($0, with: $1) },
             onToggleExpand: { viewModel.toggleExpanded($0) },
             viewMode: viewModel.viewMode,
             onCopy: { viewModel.copyItems($0) },

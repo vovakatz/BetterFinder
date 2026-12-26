@@ -175,7 +175,7 @@ snap opened
 EOF
 ```
 
-**Open a link.** `fixtures` makes a `links` folder with one of each kind, in this order from y = 113, 20 points apart: `real-folder`, `alias-to-folder`, `broken`, `loop`, `Notes.rtfd`, `to-file`, `to-folder`, `to-link`, `to-package`. Opening a folder drops the list from 9 rows to 1, and anything else logs `workspace open`.
+**Open a link.** `fixtures` makes a `links` folder with one of each kind, in this order from y = 113, 20 points apart: `real-folder`, `alias-to-folder`, `broken`, `loop`, `Notes.rtfd`, `to-file`, `to-folder`, `to-link`, `to-package`. Opening a folder drops the list from 9 rows to 1, and anything else logs `workspace open`. Choosing an app in Open With logs `open with`. Nothing is really opened.
 
 ```bash
 .claude/skills/run-betterfinder/drive.sh run --out link --fixture links --mode list <<'EOF'

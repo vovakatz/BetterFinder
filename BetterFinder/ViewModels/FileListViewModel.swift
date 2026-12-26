@@ -951,6 +951,16 @@ final class FileListViewModel {
         ConflictPrompt.showErrors([message], title: title, in: hostWindow)
     }
 
+    func openFiles(_ urls: Set<URL>, with app: URL) {
+        NSWorkspace.shared.open(Array(urls), withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration()) { _, error in
+            guard let error else { return }
+            Task { @MainActor [weak self] in
+                let names = urls.map(\.lastPathComponent).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+                self?.showFailure("\(names.quotedList) couldn’t be opened with “\(OpenWith.displayName(of: app))”.", error.localizedDescription)
+            }
+        }
+    }
+
     // MARK: - Rename
 
     func renameItem(at url: URL, to newName: String) {

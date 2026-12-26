@@ -540,6 +540,10 @@ static BOOL driverOpenURL(id self, SEL _cmd, NSURL *url) {
     return YES;
 }
 
+static void driverOpenURLsWithApp(id self, SEL _cmd, NSArray<NSURL *> *urls, NSURL *app, id configuration, id completion) {
+    logLine(@"open with %@: %@", app.lastPathComponent, [[urls valueForKey:@"lastPathComponent"] componentsJoinedByString:@", "]);
+}
+
 // MARK: - Script runner
 
 static void runStep(NSString *line) {
@@ -756,6 +760,7 @@ __attribute__((constructor)) static void start(void) {
     steps = lines;
 
     method_setImplementation(class_getInstanceMethod(NSWorkspace.class, @selector(openURL:)), (IMP)driverOpenURL);
+    method_setImplementation(class_getInstanceMethod(NSWorkspace.class, @selector(openURLs:withApplicationAtURL:configuration:completionHandler:)), (IMP)driverOpenURLsWithApp);
     method_setImplementation(class_getInstanceMethod(NSView.class, @selector(beginDraggingSessionWithItems:event:source:)), (IMP)driverBeginDrag);
 
     [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidBeginTrackingNotification object:nil queue:nil

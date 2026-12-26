@@ -68,8 +68,10 @@ func runTagTests() async {
     await test("choosing a tag that some of the files have") { box in
         let files = try ["a", "b"].map { try box.file($0) }
         try service.setTags([blue, red], on: [files[0]])
+        check(service.namesOnAll(of: Set(files)).isEmpty && service.namesOnAll(of: []).isEmpty, "tags on all: none")
         try service.toggle(red, on: files)
         check(names(files[0]) == ["Blue", "Red"] && names(files[1]) == ["Red"], "choose tag: added to the rest")
+        check(service.namesOnAll(of: Set(files)) == ["Red"] && service.namesOnAll(of: [files[0]]) == ["Blue", "Red"], "tags on all: shared ones")
         try service.toggle(red, on: files)
         check(names(files[0]) == ["Blue"] && names(files[1]).isEmpty, "choose tag: taken off all, others kept")
     }

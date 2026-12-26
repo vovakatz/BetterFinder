@@ -36,6 +36,7 @@ struct FileListView: View {
     let onSort: (SortField) -> Void
     /// Gets the items to open, and the one that was double-clicked, if known.
     let onOpen: (Set<FileItem.ID>, FileItem.ID?) -> Void
+    var onOpenWith: (Set<URL>, URL) -> Void = { _, _ in }
     let onToggleExpand: (FileItem) -> Void
     var viewMode: ViewMode = .list
 
@@ -474,9 +475,11 @@ struct FileListView: View {
                 !$0.fileItem.isDirectory || $0.fileItem.isPackage
             }
             if hasOpenable {
-                Button("Open With...") {
-                    selection = targetURLs
-                    chooseAppAndOpen(Array(targetURLs))
+                Menu("Open With") {
+                    OpenWithMenuItems(files: targetURLs) { app in
+                        selection = targetURLs
+                        onOpenWith(targetURLs, app)
+                    }
                 }
             }
 
@@ -487,30 +490,8 @@ struct FileListView: View {
 
             Divider()
 
-            // By name, since the color saved with a file can be different.
-            let appliedToAll: Set<String> = {
-                let perFile = targetURLs.map { Set(TagService.shared.tags(for: $0).map(\.name)) }
-                guard let first = perFile.first else { return [] }
-                return perFile.dropFirst().reduce(first) { $0.intersection($1) }
-            }()
             Menu("Tags") {
-                ForEach(TagService.shared.favoriteTags.compactMap { $0 }) { tag in
-                    Button {
-                        onToggleTag(tag, targetURLs)
-                    } label: {
-                        Label {
-                            HStack {
-                                Text(tag.name)
-                                if appliedToAll.contains(tag.name) {
-                                    Spacer()
-                                    Image(systemName: "checkmark")
-                                }
-                            }
-                        } icon: {
-                            Image(nsImage: tag.color.dotImage())
-                        }
-                    }
-                }
+                TagMenuItems(files: targetURLs) { onToggleTag($0, targetURLs) }
                 Divider()
                 Button("Tags…") {
                     tagPickerAnchor = targetURLs
@@ -600,25 +581,6 @@ struct FileListView: View {
         }
     }
 
-    private func openFiles(_ urls: [URL], withApp appURL: URL) {
-        let config = NSWorkspace.OpenConfiguration()
-        NSWorkspace.shared.open(urls, withApplicationAt: appURL, configuration: config)
-    }
-
-    private func chooseAppAndOpen(_ urls: [URL]) {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = URL(fileURLWithPath: "/Applications")
-        panel.allowedContentTypes = [.applicationBundle]
-        panel.begin { response in
-            if response == .OK, let appURL = panel.url {
-                openFiles(urls, withApp: appURL)
-            }
-        }
-    }
-
     /// Names a single item, and counts anything more so the alert stays short.
     private func itemsDescription(_ names: [String]) -> String {
         names.count == 1 ? names[0] : names.count.itemCount
@@ -649,6 +611,84 @@ struct FileListView: View {
 
     private func openSelected() {
         onOpen(selection, nil)
+    }
+}
+
+// These are views of their own so that they look things up when a menu opens.
+// In gallery view, anything outside of them runs each time a cell is drawn.
+
+private struct TagMenuItems: View {
+    let files: Set<URL>
+    let onToggle: (FileTag) -> Void
+
+    var body: some View {
+        let appliedToAll = TagService.shared.namesOnAll(of: files)
+        ForEach(TagService.shared.favoriteTags.compactMap { $0 }) { tag in
+            Button {
+                onToggle(tag)
+            } label: {
+                Label {
+                    HStack {
+                        Text(tag.name)
+                        if appliedToAll.contains(tag.name) {
+                            Spacer()
+                            Image(systemName: "checkmark")
+                        }
+                    }
+                } icon: {
+                    Image(nsImage: tag.color.dotImage())
+                }
+            }
+        }
+    }
+}
+
+private struct OpenWithMenuItems: View {
+    let files: Set<URL>
+    let onChoose: (URL) -> Void
+
+    var body: some View {
+        let apps = OpenWith.apps(for: files)
+        ForEach(apps) { app in
+            item(app, title: app.isDefault ? "\(app.name) (Default)" : app.name)
+        }
+        if !apps.isEmpty { Divider() }
+        Menu("Running") {
+            RunningApps { item($0, title: $0.name) }
+        }
+        Button("Other...", action: chooseApp)
+    }
+
+    private func item(_ app: OpenWithApp, title: String) -> some View {
+        Button {
+            onChoose(app.url)
+        } label: {
+            Label {
+                Text(title)
+            } icon: {
+                Image(nsImage: app.icon)
+            }
+        }
+    }
+
+    private struct RunningApps<Item: View>: View {
+        @ViewBuilder let item: (OpenWithApp) -> Item
+
+        var body: some View {
+            ForEach(OpenWith.runningApps()) { item($0) }
+        }
+    }
+
+    private func chooseApp() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.begin { response in
+            if response == .OK, let app = panel.url { onChoose(app) }
+        }
     }
 }
 

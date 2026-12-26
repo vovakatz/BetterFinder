@@ -185,7 +185,7 @@ The status bar at the bottom of each pane shows the number of selected items and
 
 ### Open With
 
-Right-click a file and choose **Open With** to see a submenu of all applications that can open that file type:
+Right-click a file and choose **Open With** to see a submenu of all applications that can open it, or all of the selected files:
 
 - The default application is listed first, labeled **(Default)**.
 - All other compatible applications are listed alphabetically with their icons.

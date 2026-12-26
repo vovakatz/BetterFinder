@@ -97,6 +97,17 @@ final class TagService {
         return fillingInColors(TagAttribute.read(from: url))
     }
 
+    /// The names of the tags that every one of `urls` has.
+    func namesOnAll(of urls: Set<URL>) -> Set<String> {
+        var names: Set<String>?
+        // Usually the first file settles it, however many are selected.
+        for url in urls where names?.isEmpty != true {
+            let found = Set(tags(for: url).map(\.name))
+            names = names?.intersection(found) ?? found
+        }
+        return names ?? []
+    }
+
     /// Writes a tag set to a list of URLs.
     ///
     /// Each URL is attempted independently. On any failure, throws
