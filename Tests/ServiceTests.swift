@@ -16,6 +16,12 @@ func transfer(
     )
 }
 
+/// What the service reported, in order.
+final class Reports: @unchecked Sendable {
+    private(set) nonisolated(unsafe) var all: [FileOperationProgress] = []
+    nonisolated func add(_ progress: FileOperationProgress) { all.append(progress) }
+}
+
 /// A flag the service's callbacks can share. The service calls them on one thread.
 final class Flag: @unchecked Sendable {
     nonisolated(unsafe) var isSet = false
@@ -162,5 +168,34 @@ func runServiceTests() async {
         _ = transfer(.copy, outer, to: box.url("dest/f"), isCancelled: { started.isSet },
                 progress: { if $0.currentItemName == "file" { started.isSet = true } })
         check(box.names("dest").isEmpty, "read-only folder: cancelled copy removed \(box.names("dest"))")
+    }
+
+    // A rename is enough, so what's inside doesn't matter.
+    await test("folder move on the same disk") { box in
+        for i in 1...300 { try box.file("src/f/sub/\(i)", "text") }
+        try box.file("src/f/private/secret", "hidden")
+        try box.folder("dest")
+        try box.chmod("src/f/private", 0)
+        defer { for folder in ["src", "dest"] { try? box.chmod("\(folder)/f/private", 0o700) } }
+
+        let reports = Reports()
+        let result = transfer(.move, box.url("src/f"), to: box.url("dest/f"), progress: { reports.add($0) })
+        check(result.allSucceeded && result.completedSources.count == 1, "same-disk move: folder that can't all be read \(result.errors)")
+        check(box.names("src").isEmpty && box.names("dest/f") == ["private", "sub"], "same-disk move: folder is moved")
+        check(box.names("dest/f/sub").count == 300, "same-disk move: with its contents")
+        check(reports.all.allSatisfy { $0.totalUnitCount == 1 && $0.totalBytes == 0 }, "same-disk move: contents aren't listed or counted")
+        check(reports.all.last?.completedUnitCount == 1 && reports.all.last?.fractionCompleted == 1, "same-disk move: progress ends at 1 of 1")
+        try box.chmod("dest/f/private", 0o700)
+        check(box.read("dest/f/private/secret") == "hidden", "same-disk move: unreadable part is intact")
+
+        // Copying has to read it.
+        try box.chmod("dest/f/private", 0)
+        let copy = transfer(.copy, box.url("dest/f"), to: box.url("dest/g"))
+        try box.chmod("dest/f/private", 0o700)
+        check(copy.errors.count == 1 && box.names("dest") == ["f"], "same-disk copy: still says what can't be read \(copy.errors)")
+
+        try box.file("a.txt", "new"); try box.file("dest/a.txt", "old")
+        let replaced = transfer(.move, box.url("a.txt"), to: box.url("dest/a.txt"), replacing: true)
+        check(replaced.allSucceeded && box.read("dest/a.txt") == "new" && box.names("dest") == ["a.txt", "f"], "same-disk move: replacing a file")
     }
 }

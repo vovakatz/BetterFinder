@@ -448,9 +448,12 @@ struct FileOperationService: Sendable {
             throw FileOperationError.destinationInsideSource
         }
 
-        let nodes = try buildNodes(source: source, destination: destination, values: values)
-
         let usesDirectMove = operation == .move && isSameVolume(source, destination.deletingLastPathComponent())
+        // A direct move only renames the item, so what's inside doesn't matter.
+        // Listing it could take long, or fail.
+        let nodes = usesDirectMove
+            ? [PlannedNode(source: source, destination: destination, kind: isDirectory ? .directory : .item, size: 0)]
+            : try buildNodes(source: source, destination: destination, values: values)
         let requiresCleanup = operation == .move && !usesDirectMove
 
         return RootPlan(
