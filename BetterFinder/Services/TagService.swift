@@ -187,19 +187,12 @@ final class TagService {
     }
 
     /// Toggle behaviour: if every URL has the tag, removes it from all;
-    /// otherwise adds it to every URL that doesn't have it.
+    /// otherwise adds it to every URL that doesn't have it. Tries every file
+    /// before throwing.
     @MainActor
     func toggle(_ tag: FileTag, on urls: [URL]) throws {
-        let allHave = urls.allSatisfy { tags(for: $0).contains(tag) }
-        for url in urls {
-            var current = tags(for: url)
-            if allHave {
-                current.removeAll { $0 == tag }
-            } else if !current.contains(tag) {
-                current.append(tag)
-            }
-            try setTags(current, on: [url])
-        }
+        let allHave = urls.allSatisfy { url in tags(for: url).contains { $0.name == tag.name } }
+        try applyEdit(from: allHave ? [tag] : [], to: allHave ? [] : [tag], on: urls)
     }
 
     /// Hardcoded fallback matching Finder's seven default color tags.
@@ -214,21 +207,26 @@ final class TagService {
     ]
 }
 
-enum TagIOError: Error {
+enum TagIOError: LocalizedError {
     case unsupportedVolume
+
+    var errorDescription: String? { "Tags can’t be saved on this disk." }
 }
 
-struct TagWriteError: Error {
+struct TagWriteError: LocalizedError {
     let successes: [URL]
     let failures: [(URL, Error)]
 
-    var localizedDescription: String {
-        if failures.contains(where: {
-            if case TagIOError.unsupportedVolume = $0.1 { return true }
-            return false
-        }) {
-            return "Tags can't be applied to files on this volume."
-        }
-        return "Couldn't apply tags to \(failures.count) item\(failures.count == 1 ? "" : "s")."
+    /// Says for each file what went wrong.
+    var messages: [String] {
+        failures
+            .map { url, error in
+                let name = "“\(url.lastPathComponent)”", reason = error.localizedDescription
+                // Most of the system's explanations name the file.
+                return reason.contains(name) ? reason : "\(name): \(reason)"
+            }
+            .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
     }
+
+    var errorDescription: String? { messages.joined(separator: "\n") }
 }

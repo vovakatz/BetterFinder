@@ -42,8 +42,6 @@ private struct TagsEditorContent: View {
         errorMessage = nil
         do {
             try tagService.applyEdit(from: tags, to: newTags, on: Array(urls))
-        } catch let error as TagWriteError {
-            errorMessage = error.localizedDescription
         } catch {
             errorMessage = error.localizedDescription
         }

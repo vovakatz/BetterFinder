@@ -1236,18 +1236,16 @@ final class FileListViewModel {
     }
 
     /// Toggles a tag across the given URLs and refreshes the affected
-    /// `items` rows in place. On error, shows an alert and still refreshes
-    /// the URLs that did succeed.
+    /// `items` rows in place, also if some of them couldn't be changed.
     @MainActor
     func toggleTagOnSelection(_ tag: FileTag, on urls: Set<URL>) async {
         do {
             try TagService.shared.toggle(tag, on: Array(urls))
-            await refreshTags(for: urls)
-        } catch let error as TagWriteError {
-            showFailure("The tags couldn’t be changed.", error.localizedDescription)
-            await refreshTags(for: Set(error.successes))
         } catch {
-            showFailure("The tags couldn’t be changed.", error.localizedDescription)
+            let messages = (error as? TagWriteError)?.messages ?? [error.localizedDescription]
+            let title = messages.count == 1 ? "The tags of 1 item couldn’t be changed." : "The tags of \(messages.count) items couldn’t be changed."
+            ConflictPrompt.showErrors(messages, title: title, in: hostWindow)
         }
+        await refreshTags(for: urls)
     }
 }
