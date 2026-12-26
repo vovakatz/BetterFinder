@@ -42,7 +42,7 @@ func withVolume(_ box: Sandbox, size: String = "10m", _ body: () async throws ->
 }
 
 /// Permissions, dates and extended attributes, as text that can be compared.
-private func metadata(_ url: URL) -> String {
+func metadata(_ url: URL) -> String {
     var info = stat()
     guard lstat(url.path, &info) == 0 else { return "missing" }
     var list = [CChar](repeating: 0, count: 4096)

@@ -39,6 +39,53 @@ func runEditedFileTests() async {
         check((try? file.save()) == nil, "failed save: reported")
         check(file.hasChanges && file.text == "two" && box.read("locked/a.txt") == "one", "failed save: edits kept")
     }
+
+    await test("what saving keeps") { box in
+        let script = try box.file("run.sh", "old")
+        check(setxattr(script.path, "com.apple.metadata:_kMDItemUserTags", "x", 1, 0, 0) == 0, "save: tagged")
+        try FileManager.default.setAttributes([.posixPermissions: 0o755, .creationDate: Date(timeIntervalSince1970: 1_600_000_000)], ofItemAtPath: script.path)
+        @MainActor func kept() -> String { metadata(script).replacing(#/modified \d+ /#, with: "") }
+        let before = kept()
+        let file = try edit(script)
+        file.text = "new"
+        try file.save()
+        check(box.read("run.sh") == "new", "save: text written")
+        check(kept() == before, "save: metadata kept \(kept()) from \(before)")
+        check(box.names("") == ["run.sh"], "save: no leftovers \(box.names(""))")
+        check(!file.isChangedOnDisk, "save: own save isn't an outside change")
+    }
+
+    await test("saving through a link") { box in
+        let target = try box.file("repo/zshrc", "old")
+        let link = box.url("home/.zshrc")
+        try box.folder("home")
+        try FileManager.default.createSymbolicLink(atPath: link.path, withDestinationPath: "../repo/zshrc")
+        let file = try edit(link)
+        file.text = "mine"
+        try file.save()
+        check((try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) == "../repo/zshrc", "link: still a link")
+        check(box.read("repo/zshrc") == "mine" && box.names("home") == [".zshrc"] && box.names("repo") == ["zshrc"], "link: its file has the text")
+        check(!file.isChangedOnDisk, "link: own save isn't an outside change")
+
+        try await Task.sleep(for: .milliseconds(20))
+        try "theirs".write(to: target, atomically: false, encoding: .utf8)
+        check(file.isChangedOnDisk, "link: change to its file noticed")
+
+        try FileManager.default.removeItem(at: target)
+        file.text = "back"
+        try file.save()
+        check(box.read("repo/zshrc") == "back" && (try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) != nil,
+              "link: saving brings its file back")
+
+        // ".." is relative to the real folder, not to the link that leads there.
+        try box.file("repo/shared/app", "old"); try box.folder("repo/config")
+        try FileManager.default.createSymbolicLink(atPath: box.url("repo/config/app").path, withDestinationPath: "../shared/app")
+        try FileManager.default.createSymbolicLink(atPath: box.url("home/config").path, withDestinationPath: "../repo/config")
+        let nested = try edit(box.url("home/config/app"))
+        nested.text = "nested"
+        try nested.save()
+        check(box.read("repo/shared/app") == "nested" && box.names("home") == [".zshrc", "config"], "link: inside a linked folder")
+    }
 }
 
 func runQuitTests() async {
