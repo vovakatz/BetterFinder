@@ -76,7 +76,6 @@ struct ContentView: View {
     @State private var sidebarVM = SidebarViewModel()
     @State private var sidebarSelection: URL? = AppSettings.shared.initialURL()
     @State private var layout = WindowLayout()
-    @State private var clipboardService = ClipboardService()
     @State private var fileOperationQueue = FileOperationQueue()
     @State private var showDualPane: Bool = false
     @State private var dualPaneSplitFraction: Double = 0.5
@@ -272,10 +271,10 @@ struct ContentView: View {
             fileListVM.hostWindow = window
             secondFileListVM.hostWindow = window
         })
-        .environment(clipboardService)
+        .environment(ClipboardService.shared)
         .task {
-            fileListVM.clipboardService = clipboardService
-            secondFileListVM.clipboardService = clipboardService
+            fileListVM.clipboardService = .shared
+            secondFileListVM.clipboardService = .shared
             fileListVM.fileOperationQueue = fileOperationQueue
             secondFileListVM.fileOperationQueue = fileOperationQueue
             await fileListVM.reload()

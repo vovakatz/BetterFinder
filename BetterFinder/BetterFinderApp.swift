@@ -51,6 +51,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         RecentServers.removeStoredPasswords()
     }
 
+    func applicationDidBecomeActive(_ notification: Notification) {
+        ClipboardService.shared.refresh()
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         // Already asking something, so let the user answer that first.
         if QuitPrompt.isAsking {

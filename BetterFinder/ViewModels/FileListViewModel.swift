@@ -104,10 +104,7 @@ final class FileListViewModel {
     // Clipboard & delete state
     var clipboardService: ClipboardService?
     var fileOperationQueue: FileOperationQueue?
-    var clipboard: (urls: Set<URL>, isCut: Bool)? {
-        guard let entry = clipboardService?.current else { return nil }
-        return (urls: entry.urls, isCut: entry.isCut)
-    }
+    var canPaste: Bool { clipboardService?.canPaste == true }
     var showDeleteConfirmation = false
     var itemsToDelete: Set<URL> = []
     /// The window that shows this pane's conflict prompts.
@@ -889,7 +886,7 @@ final class FileListViewModel {
     }
 
     func pasteItems() {
-        guard let entry = clipboardService?.current else { return }
+        guard let entry = clipboardService?.entryToPaste() else { return }
         transfer(
             Array(entry.urls),
             operation: entry.isCut ? .move : .copy,
@@ -1052,23 +1049,16 @@ final class FileListViewModel {
             items: items,
             destination: destination,
             operation: operation
-        ) { [weak self] result in
-            // Shown even if the window has been closed.
+        ) { [weak self, clipboardService] result in
+            // Both matter even if the window has been closed.
             if !result.errors.isEmpty {
                 ConflictPrompt.showErrors(result.errors, in: self?.hostWindow)
             }
-            guard let self else { return }
-
-            if let cutEntry, self.clipboardService?.current?.id == cutEntry.id {
-                let remaining = cutEntry.urls.subtracting(result.completedSources)
-                if remaining.isEmpty {
-                    self.clipboardService?.clearCurrent()
-                } else if !result.completedSources.isEmpty {
-                    self.clipboardService?.replaceCurrent(urls: remaining)
-                }
+            if let cutEntry {
+                clipboardService?.removeMoved(result.completedSources, from: cutEntry)
             }
 
-            Task { await self.reload() }
+            Task { await self?.reload() }
         }
     }
 

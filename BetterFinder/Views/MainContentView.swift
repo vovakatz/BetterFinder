@@ -116,7 +116,7 @@ private struct StableFileList: View, Equatable {
             onMoveToTrash: { viewModel.moveToTrash($0) },
             onRequestDelete: { viewModel.requestDelete($0) },
             onConfirmDelete: { viewModel.confirmDelete() },
-            canPaste: viewModel.clipboard != nil,
+            canPaste: viewModel.canPaste,
             errorAction: viewModel.errorAction,
             onErrorAction: { viewModel.performErrorAction() },
             onCreateFolder: { viewModel.createFolder(name: $0) },

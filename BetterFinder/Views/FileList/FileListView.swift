@@ -150,27 +150,15 @@ struct FileListView: View {
                             }
                         }
                         .onDrop(of: [.fileURL], delegate: PaneDropDelegate(onDrop: onDrop))
-                } else if displayItems.isEmpty {
-                    Color.clear
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if viewMode == .list || displayItems.isEmpty {
+                    // An empty folder needs the list too, for its keyboard
+                    // focus, Paste and context menu.
+                    listView(effWidths: effWidths)
                         .overlay {
-                            if let tagName = tagQueryEmptyStateName {
-                                Text("No files tagged \(tagName).")
-                                    .font(.system(size: 11))
-                                    .foregroundStyle(.secondary)
-                            } else {
-                                VStack(spacing: 8) {
-                                    Image(systemName: "folder")
-                                        .font(.largeTitle)
-                                        .foregroundStyle(.secondary)
-                                    Text("This folder is empty")
-                                        .foregroundStyle(.secondary)
-                                }
-                            }
+                            if displayItems.isEmpty { emptyMessage.allowsHitTesting(false) }
                         }
-                        .onDrop(of: [.fileURL], delegate: PaneDropDelegate(onDrop: onDrop))
                 } else {
-                    contentView(effWidths: effWidths)
+                    thumbnailGridView
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -222,13 +210,28 @@ struct FileListView: View {
         return (dateWidth * scale, sizeWidth * scale, kindWidth * scale)
     }
 
+    private var clipboardCommands: some ViewModifier {
+        ClipboardCommands(
+            copy: selection.isEmpty ? nil : { onCopy(selection) },
+            cut: selection.isEmpty ? nil : { onCut(selection) },
+            paste: onPaste
+        )
+    }
+
     @ViewBuilder
-    private func contentView(effWidths: (date: CGFloat, size: CGFloat, kind: CGFloat)) -> some View {
-        switch viewMode {
-        case .list:
-            listView(effWidths: effWidths)
-        case .thumbnails:
-            thumbnailGridView
+    private var emptyMessage: some View {
+        if let tagName = tagQueryEmptyStateName {
+            Text("No files tagged \(tagName).")
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+        } else {
+            VStack(spacing: 8) {
+                Image(systemName: "folder")
+                    .font(.largeTitle)
+                    .foregroundStyle(.secondary)
+                Text("This folder is empty")
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -255,7 +258,7 @@ struct FileListView: View {
             )
         }
         .listStyle(.plain)
-        .alternatingRowBackgrounds()
+        .alternatingRowBackgrounds(displayItems.isEmpty ? .disabled : .enabled)
         .environment(\.defaultMinListRowHeight, 20)
         .paneDropTarget(onDrop: onDrop)
         .onHover { doubleClickProxy.isHovered = $0 }
@@ -266,19 +269,7 @@ struct FileListView: View {
             openSelected()
             return .handled
         }
-        .onCopyCommand {
-            guard !selection.isEmpty else { return [] }
-            onCopy(selection)
-            return selection.map { NSItemProvider(object: $0 as NSURL) }
-        }
-        .onCutCommand {
-            guard !selection.isEmpty else { return [] }
-            onCut(selection)
-            return selection.map { NSItemProvider(object: $0 as NSURL) }
-        }
-        .onPasteCommand(of: [.fileURL]) { _ in
-            onPaste()
-        }
+        .modifier(clipboardCommands)
         .contextMenu(forSelectionType: FileItem.ID.self) { selectedIDs in
             if selectedIDs.isEmpty {
                 backgroundContextMenu
@@ -341,19 +332,7 @@ struct FileListView: View {
             openSelected()
             return .handled
         }
-        .onCopyCommand {
-            guard !selection.isEmpty else { return [] }
-            onCopy(selection)
-            return selection.map { NSItemProvider(object: $0 as NSURL) }
-        }
-        .onCutCommand {
-            guard !selection.isEmpty else { return [] }
-            onCut(selection)
-            return selection.map { NSItemProvider(object: $0 as NSURL) }
-        }
-        .onPasteCommand(of: [.fileURL]) { _ in
-            onPaste()
-        }
+        .modifier(clipboardCommands)
         .contextMenu { backgroundContextMenu }
         .onChange(of: selection) { _, newValue in
             doubleClickProxy.cancelPendingRename()
@@ -397,8 +376,7 @@ struct FileListView: View {
     }
 
     private var isNetworkContext: Bool {
-        let scheme = displayItems.first?.fileItem.url.scheme
-        return scheme == "network" || scheme == "smb" || scheme == "afp"
+        ["network", "smb", "afp"].contains(currentFolderURL.scheme)
     }
 
     @ViewBuilder
@@ -478,10 +456,10 @@ struct FileListView: View {
 
                 Menu("Copy Path/Reference") {
                     Button("Item Name") {
-                        copyToPasteboard(item.name)
+                        ClipboardService.shared.copyText(item.name)
                     }
                     Button("Path from Root") {
-                        copyToPasteboard(item.url.path(percentEncoded: false))
+                        ClipboardService.shared.copyText(item.url.path(percentEncoded: false))
                     }
                     let fullPath = item.url.path(percentEncoded: false)
                     let homePath = FileManager.default.homeDirectoryForCurrentUser.path(percentEncoded: false)
@@ -489,7 +467,7 @@ struct FileListView: View {
                     Button("Path from Home Dir") {
                         let relative = String(fullPath.dropFirst(homePath.count))
                         let trimmed = relative.hasPrefix("/") ? String(relative.dropFirst()) : relative
-                        copyToPasteboard("~/\(trimmed)")
+                        ClipboardService.shared.copyText("~/\(trimmed)")
                     }
                     .disabled(!isUnderHome)
                 }
@@ -562,12 +540,6 @@ struct FileListView: View {
                 openFiles(urls, withApp: appURL)
             }
         }
-    }
-
-    private func copyToPasteboard(_ string: String) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        pasteboard.setString(string, forType: .string)
     }
 
     /// Names a single item, and counts anything more so the alert stays short.
@@ -894,5 +866,23 @@ private extension View {
 
     func paneDropTarget(onDrop: @escaping ([URL], Bool) -> Void) -> some View {
         self.onDrop(of: [.fileURL], delegate: PaneDropDelegate(onDrop: onDrop))
+    }
+}
+
+/// Copy, Cut and Paste in the Edit menu, and their shortcuts.
+private struct ClipboardCommands: ViewModifier {
+    /// Nil if there's nothing selected.
+    let copy: (() -> Void)?
+    let cut: (() -> Void)?
+    let paste: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            // `onCopyCommand` and `onCutCommand` write to the clipboard
+            // themselves, after `ClipboardService` has. That looks like another
+            // app's copy, and with nothing selected it empties the clipboard.
+            .onCommand(#selector(NSText.copy(_:)), perform: copy)
+            .onCommand(#selector(NSText.cut(_:)), perform: cut)
+            .onPasteCommand(of: [.fileURL]) { _ in paste() }
     }
 }
