@@ -3,7 +3,7 @@ import SwiftTerm
 
 @Observable
 class TerminalSession {
-    var terminalView: LocalProcessTerminalView?
+    var terminalView: ShellTerminalView?
 
     func start(in directory: URL) {
         terminalView?.startProcess(
@@ -13,9 +13,12 @@ class TerminalSession {
         )
     }
 
+    /// Does nothing while the shell is busy, since whatever is running would get the text.
     func changeDirectory(to url: URL) {
-        let escapedPath = url.path.replacingOccurrences(of: "'", with: "'\\''")
-        terminalView?.send(txt: " cd '\(escapedPath)'\n")
+        guard url.isFileURL, let terminalView,
+              ShellPrompt.isWaiting(shell: terminalView.process.shellPid, terminal: terminalView.process.childfd) else { return }
+        terminalView.send(txt: ShellPrompt.changeDirectory(to: url, clearingInput: terminalView.mayHaveInput))
+        terminalView.mayHaveInput = false
     }
 
     func clearTerminal() {
@@ -29,5 +32,16 @@ class TerminalSession {
     func stop() {
         terminalView?.terminate()
         terminalView = nil
+    }
+}
+
+final class ShellTerminalView: LocalProcessTerminalView {
+    /// Whether anything may have been typed at the prompt. Errs on the side of
+    /// true: what a Return does depends on the shell.
+    var mayHaveInput = false
+
+    override func send(source: TerminalView, data: ArraySlice<UInt8>) {
+        mayHaveInput = true
+        super.send(source: source, data: data)
     }
 }

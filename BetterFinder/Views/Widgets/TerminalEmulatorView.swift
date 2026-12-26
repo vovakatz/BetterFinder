@@ -6,8 +6,8 @@ struct TerminalEmulatorView: NSViewRepresentable {
     let initialDirectory: URL
     var theme: TerminalTheme
 
-    func makeNSView(context: Context) -> LocalProcessTerminalView {
-        let tv = LocalProcessTerminalView(frame: .zero)
+    func makeNSView(context: Context) -> ShellTerminalView {
+        let tv = ShellTerminalView(frame: .zero)
         tv.font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
         tv.processDelegate = context.coordinator
         tv.autoresizingMask = [.width, .height]
@@ -21,7 +21,7 @@ struct TerminalEmulatorView: NSViewRepresentable {
         return tv
     }
 
-    func updateNSView(_ nsView: LocalProcessTerminalView, context: Context) {
+    func updateNSView(_ nsView: ShellTerminalView, context: Context) {
         if context.coordinator.appliedTheme != theme {
             context.coordinator.appliedTheme = theme
             theme.apply(to: nsView)
