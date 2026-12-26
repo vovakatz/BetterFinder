@@ -113,7 +113,7 @@ final class FileListViewModel {
     // Clipboard & delete state
     var clipboardService: ClipboardService?
     var fileOperationQueue: FileOperationQueue?
-    var canPaste: Bool { clipboardService?.canPaste == true }
+    var canPaste: Bool { isShowingFolder && clipboardService?.canPaste == true }
     var showDeleteConfirmation = false
     var itemsToDelete: Set<URL> = []
     /// The window that shows this pane's conflict prompts.
@@ -156,6 +156,10 @@ final class FileListViewModel {
         if case .tagQuery = mode { return true }
         return false
     }
+
+    /// False for a tag or the Network list. Nothing can be added there, and it
+    /// mustn't end up in the folder that was open before.
+    var isShowingFolder: Bool { !isTagView && currentURL.isFileURL }
 
     /// True when the current mode is a directory whose deviations should be persisted.
     private var canPersistFolderSettings: Bool {
@@ -961,6 +965,7 @@ final class FileListViewModel {
     // MARK: - Create operations
 
     func createFolder(name: String) {
+        guard isShowingFolder else { return }
         let folderURL = currentURL.appendingPathComponent(name)
         do {
             try FileOperationService.checkName(name)
@@ -973,6 +978,7 @@ final class FileListViewModel {
     }
 
     func createFile(name: String) {
+        guard isShowingFolder else { return }
         let fileURL = currentURL.appendingPathComponent(name)
         do {
             try FileOperationService.checkName(name)
@@ -995,7 +1001,7 @@ final class FileListViewModel {
     }
 
     func pasteItems() {
-        guard let entry = clipboardService?.entryToPaste() else { return }
+        guard isShowingFolder, let entry = clipboardService?.entryToPaste() else { return }
         transfer(
             Array(entry.urls),
             operation: entry.isCut ? .move : .copy,
@@ -1045,7 +1051,7 @@ final class FileListViewModel {
     // MARK: - Compress (Zip)
 
     func zipItems(_ urls: Set<URL>) async {
-        guard !urls.isEmpty else { return }
+        guard isShowingFolder, !urls.isEmpty else { return }
         let selectedBefore = selectedItems
         let (archive, problem) = await Archiver.compress(urls, into: currentURL)
         if let problem { showFailure("The items couldn’t be compressed.", problem) }
@@ -1074,7 +1080,7 @@ final class FileListViewModel {
     }
 
     func requestMoveItems(_ urls: [URL], destination: URL? = nil) {
-        let dest = destination ?? currentURL
+        guard let dest = destination ?? (isShowingFolder ? currentURL : nil) else { return }
         let toMove = itemsToTransfer(urls, to: dest)
         guard !toMove.isEmpty else { return }
         pendingMoveURLs = toMove
@@ -1097,7 +1103,7 @@ final class FileListViewModel {
     // MARK: - Drop/Copy operations (Cmd+Drop)
 
     func requestCopyItems(_ urls: [URL], destination: URL? = nil) {
-        let dest = destination ?? currentURL
+        guard let dest = destination ?? (isShowingFolder ? currentURL : nil) else { return }
         let toCopy = itemsToTransfer(urls, to: dest)
         guard !toCopy.isEmpty else { return }
         pendingCopyURLs = toCopy

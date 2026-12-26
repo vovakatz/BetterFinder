@@ -50,7 +50,7 @@ A window appears on the real screen and takes focus for the length of the run.
 | `key <name> [cmd] [shift] [opt] [ctrl]` | A character, or `return`, `escape`, `tab`, `delete`, `up`, `down`, `left`, `right`. |
 | `type <text>` | Insert text into the focused field or terminal, or warn if neither has focus. |
 | `terminal` | Log the terminal's text, including what has scrolled away. It's blank in snapshots. |
-| `menu [submenu]` | Log the items of the open context menu, or of one of its submenus. |
+| `menu [submenu]` | Log the items of the open context menu, or of one of its submenus, and which are disabled. |
 | `pick <title>` | Choose an item from the open context menu. `pick Tags > Red` chooses one from a submenu. |
 | `drag <x> <y> <paths> [cmd]` | Start a simulated drag at a point and log the view that gets it. `paths` is comma-separated and relative to the fixtures folder. Needs `--favorites`. |
 | `drag <x> <y>` | Move the current drag to another point. |

@@ -68,19 +68,40 @@ func runNavigationTests() async {
         pane.openTagQuery(tag)
         // Let the query finish first, or its results could hide the bug.
         await waitUntilLoaded(pane)
+        // They would go into a folder that isn't on screen.
+        let pasteboard = NSPasteboard.withUniqueName(), queue = FileOperationQueue()
+        defer { pasteboard.releaseGlobally() }
+        pane.clipboardService = ClipboardService(pasteboard: pasteboard)
+        pane.fileOperationQueue = queue
+        let other = try box.file("other")
+        pane.copyItems([other])
+        check(!pane.isShowingFolder && !pane.canPaste, "tag view: nothing can be added")
         pane.createFolder(name: "new")
+        pane.createFile(name: "new.txt")
+        pane.pasteItems()
+        pane.requestMoveItems([other])
+        pane.requestCopyItems([other])
+        await pane.zipItems([other])
         var sawFolder = false
         for _ in 0..<30 {
             try await Task.sleep(for: .milliseconds(10))
-            if !names(pane).isEmpty { sawFolder = true }
+            if !names(pane).isEmpty || queue.current != nil { sawFolder = true }
         }
-        check(!sawFolder && pane.mode == .tagQuery(tag), "tag view: new folder doesn't replace results")
-        check(box.names("b").contains("new"), "tag view: folder still created")
+        check(!sawFolder && pane.mode == .tagQuery(tag), "tag view: stays as it is")
+        check(!pane.showMoveConfirmation && !pane.showCopyConfirmation, "tag view: a drop asks nothing")
+        check(box.names("b") == ["in-b"] && box.names("") == ["a", "b", "other"], "tag view: nothing was added \(box.names("b")) \(box.names(""))")
+        // Into one of the folders that it shows.
+        pane.requestCopyItems([other], destination: box.url("a"))
+        if pane.showCopyConfirmation { pane.confirmCopyItems() }
+        await waitUntil { box.names("a").count == 2 && queue.current == nil }
+        check(box.names("a") == ["in-a", "other"], "tag view: dropping on a folder works \(box.names("a"))")
+        try FileManager.default.removeItem(at: box.url("a/other"))
 
         check(pane.canGoBack, "tag view: can go back")
         pane.goBack()
         await waitUntilLoaded(pane)
-        check(names(pane) == ["in-b", "new"] && isShowingFolder(pane), "tag view: back returns to the folder it was opened from")
+        check(names(pane) == ["in-b"] && isShowingFolder(pane), "tag view: back returns to the folder it was opened from")
+        check(pane.isShowingFolder && pane.canPaste, "tag view: things can be added again")
         pane.goBack()
         await waitUntilLoaded(pane)
         check(names(pane) == ["in-a"], "tag view: not added to the history")
@@ -88,7 +109,7 @@ func runNavigationTests() async {
         pane.openTagQuery(tag)
         pane.goForward()
         await waitUntilLoaded(pane)
-        check(names(pane) == ["in-b", "new"] && isShowingFolder(pane), "tag view: forward leaves it")
+        check(names(pane) == ["in-b"] && isShowingFolder(pane), "tag view: forward leaves it")
 
         let single = await open(box.url("a"))
         single.openTagQuery(tag)

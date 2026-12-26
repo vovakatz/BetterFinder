@@ -9,6 +9,7 @@ struct ToolbarView: View {
     var onGoForward: () -> Void = {}
     var onNewFolder: () -> Void = {}
     var onNewFile: () -> Void = {}
+    var canCreateItems = true
     @Binding var viewMode: ViewMode
     @Binding var showHiddenFiles: Bool
     var onToggleHiddenFiles: () -> Void = {}
@@ -120,6 +121,7 @@ struct ToolbarView: View {
                 Image(systemName: "doc.badge.plus")
             }
             .buttonStyle(.borderless)
+            .disabled(!canCreateItems)
             .help("New File")
             .padding(.leading, 6)
 
@@ -127,6 +129,7 @@ struct ToolbarView: View {
                 Image(systemName: "folder.badge.plus")
             }
             .buttonStyle(.borderless)
+            .disabled(!canCreateItems)
             .help("New Folder")
         }
         .padding(.horizontal, 12)

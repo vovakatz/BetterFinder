@@ -203,6 +203,8 @@ Two buttons on the right side of each pane's toolbar:
 
 You can also right-click the background of the file list to access **New Folder...** and **New File...** from the context menu.
 
+While a pane shows a tag or the Network list, there's no folder for new items, so these are turned off, along with **Paste**, **Compress** and dropping files on the list.
+
 Press Escape or click Cancel to dismiss the sheet without creating anything.
 
 ### Renaming

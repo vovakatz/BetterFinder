@@ -68,6 +68,8 @@ struct FileListView: View {
     @Binding var showCopyConfirmation: Bool
 
     var currentFolderURL: URL
+    /// False for a tag or the Network list, where nothing can be added.
+    var isShowingFolder: Bool
 
     @Binding var selection: Set<FileItem.ID>
     private let terminalLauncher = TerminalLauncherService()
@@ -154,7 +156,7 @@ struct FileListView: View {
                                 }
                             }
                         }
-                        .onDrop(of: [.fileURL], delegate: PaneDropDelegate(onDrop: onDrop))
+                        .paneDropTarget(isEnabled: isShowingFolder, onDrop: onDrop)
                 } else {
                     ScrollViewReader { scroller in
                         // Also while loading and for an empty folder, for the
@@ -252,6 +254,7 @@ struct FileListView: View {
         ClipboardCommands(
             copy: selection.isEmpty ? nil : { onCopy(selection) },
             cut: selection.isEmpty ? nil : { onCut(selection) },
+            canPasteFiles: isShowingFolder,
             paste: onPaste
         )
     }
@@ -289,7 +292,8 @@ struct FileListView: View {
                     sizeWidth: effWidths.size,
                     kindWidth: effWidths.kind,
                     expandedFolders: expandedFolders,
-                    renamingURL: renamingURL
+                    renamingURL: renamingURL,
+                    canDrop: isShowingFolder
                 ),
                 actions: rowActions,
                 renameText: $renameText
@@ -298,7 +302,7 @@ struct FileListView: View {
         .listStyle(.plain)
         .alternatingRowBackgrounds(displayItems.isEmpty ? .disabled : .enabled)
         .environment(\.defaultMinListRowHeight, 20)
-        .paneDropTarget(onDrop: onDrop)
+        .paneDropTarget(isEnabled: isShowingFolder, onDrop: onDrop)
         .onHover { doubleClickProxy.isHovered = $0 }
         .onKeyPress(.return) {
             if renamingURL != nil {
@@ -354,7 +358,7 @@ struct FileListView: View {
                     )
                     .onTapGesture { clickThumbnail(displayItem.id) }
                     .draggable(containerItemID: displayItem.id)
-                    .itemDropDestination(item: displayItem, onDropIntoFolder: onDropIntoFolder, onDrop: onDrop)
+                    .itemDropDestination(item: displayItem, isEnabled: isShowingFolder, onDropIntoFolder: onDropIntoFolder, onDrop: onDrop)
                     .tag(displayItem.id)
                     .contextMenu {
                         let targets: Set<FileItem.ID> = selection.contains(displayItem.id) ? selection : [displayItem.id]
@@ -375,7 +379,7 @@ struct FileListView: View {
         }
         .focusable()
         .focusEffectDisabled()
-        .paneDropTarget(onDrop: onDrop)
+        .paneDropTarget(isEnabled: isShowingFolder, onDrop: onDrop)
         .onHover { doubleClickProxy.isHovered = $0 }
         .onKeyPress(.return) {
             if renamingURL != nil {
@@ -422,11 +426,13 @@ struct FileListView: View {
             newItemName = ""
             showNewFolderSheet = true
         }
+        .disabled(!isShowingFolder)
         Button("New File...") {
             newItemName = ""
             showNewFileSheet = true
         }
-        if !isNetworkContext {
+        .disabled(!isShowingFolder)
+        if isShowingFolder {
             Divider()
             Button("Open in Terminal") {
                 terminalLauncher.openTerminal(at: currentFolderURL)
@@ -447,10 +453,6 @@ struct FileListView: View {
         case .connectToServer: "network"
         case nil: "exclamationmark.triangle"
         }
-    }
-
-    private var isNetworkContext: Bool {
-        ["network", "smb", "afp"].contains(currentFolderURL.scheme)
     }
 
     @ViewBuilder
@@ -593,6 +595,7 @@ struct FileListView: View {
                 selection = targetURLs
                 onZip(targetURLs)
             }
+            .disabled(!isShowingFolder)
         }
     }
 
@@ -792,6 +795,7 @@ private struct FileListRowInputs: Equatable {
     let kindWidth: CGFloat
     let expandedFolders: Set<URL>
     let renamingURL: URL?
+    let canDrop: Bool
 }
 
 /// What a row can do. A class because SwiftUI compares it by identity, while a
@@ -839,6 +843,7 @@ private struct FileListRows: View {
             }
             .itemDropDestination(
                 item: displayItem,
+                isEnabled: inputs.canDrop,
                 onDropIntoFolder: { actions.dropIntoFolder($0, $1, $2) },
                 onDrop: { actions.drop($0, $1) }
             )
@@ -848,7 +853,10 @@ private struct FileListRows: View {
 }
 
 private struct PaneDropDelegate: DropDelegate {
+    let isEnabled: Bool
     let onDrop: ([URL], Bool) -> Void
+
+    func validateDrop(info: DropInfo) -> Bool { isEnabled }
 
     func dropUpdated(info: DropInfo) -> DropProposal? {
         DropProposal(operation: NSEvent.modifierFlags.contains(.command) ? .copy : .move)
@@ -937,6 +945,7 @@ private extension View {
     @ViewBuilder
     func itemDropDestination(
         item: DisplayItem,
+        isEnabled: Bool,
         onDropIntoFolder: @escaping ([URL], URL, Bool) -> Void,
         onDrop: @escaping ([URL], Bool) -> Void
     ) -> some View {
@@ -946,12 +955,12 @@ private extension View {
                 onDropIntoFolder: onDropIntoFolder
             ))
         } else {
-            self.onDrop(of: [.fileURL], delegate: PaneDropDelegate(onDrop: onDrop))
+            self.onDrop(of: [.fileURL], delegate: PaneDropDelegate(isEnabled: isEnabled, onDrop: onDrop))
         }
     }
 
-    func paneDropTarget(onDrop: @escaping ([URL], Bool) -> Void) -> some View {
-        self.onDrop(of: [.fileURL], delegate: PaneDropDelegate(onDrop: onDrop))
+    func paneDropTarget(isEnabled: Bool, onDrop: @escaping ([URL], Bool) -> Void) -> some View {
+        self.onDrop(of: [.fileURL], delegate: PaneDropDelegate(isEnabled: isEnabled, onDrop: onDrop))
     }
 }
 
@@ -960,6 +969,7 @@ private struct ClipboardCommands: ViewModifier {
     /// Nil if there's nothing selected.
     let copy: (() -> Void)?
     let cut: (() -> Void)?
+    let canPasteFiles: Bool
     let paste: () -> Void
 
     func body(content: Content) -> some View {
@@ -969,6 +979,6 @@ private struct ClipboardCommands: ViewModifier {
             // app's copy, and with nothing selected it empties the clipboard.
             .onCommand(#selector(NSText.copy(_:)), perform: copy)
             .onCommand(#selector(NSText.cut(_:)), perform: cut)
-            .onPasteCommand(of: [.fileURL]) { _ in paste() }
+            .onPasteCommand(of: canPasteFiles ? [.fileURL] : []) { _ in paste() }
     }
 }

@@ -26,6 +26,7 @@ struct MainContentView: View, Equatable {
                 onGoForward: { viewModel.goForward() },
                 onNewFolder: { showNewFolderSheet = true },
                 onNewFile: { showNewFileSheet = true },
+                canCreateItems: vm.isShowingFolder,
                 viewMode: Binding(
                     get: { viewModel.viewMode },
                     set: { viewModel.setViewMode($0) }
@@ -164,6 +165,7 @@ private struct StableFileList: View, Equatable {
                 set: { viewModel.showCopyConfirmation = $0 }
             ),
             currentFolderURL: viewModel.currentURL,
+            isShowingFolder: viewModel.isShowingFolder,
             selection: selectionBinding,
             showNewFolderSheet: $showNewFolderSheet,
             showNewFileSheet: $showNewFileSheet,

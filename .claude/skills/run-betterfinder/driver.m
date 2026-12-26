@@ -421,7 +421,8 @@ static void logMenu(NSString *path) {
     }
     NSMutableArray *titles = [NSMutableArray array];
     for (NSMenuItem *item in menu.itemArray) {
-        if (!item.isSeparatorItem) [titles addObject:item.title];
+        if (item.isSeparatorItem) continue;
+        [titles addObject:item.isEnabled ? item.title : [item.title stringByAppendingString:@" (disabled)"]];
     }
     logLine(@"menu: %@", [titles componentsJoinedByString:@" | "]);
 }
