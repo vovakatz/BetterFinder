@@ -3,14 +3,12 @@ import AppKit
 import UniformTypeIdentifiers
 import PDFKit
 import ImageIO
-import WebKit
 
 private enum PreviewContent: @unchecked Sendable {
     case none
     /// The text itself is in `editedFile`.
     case text
     case image(NSImage)
-    case svg(URL)
     case pdf(PDFDocument)
     case unsupported(String)
 }
@@ -68,8 +66,6 @@ struct PreviewWidgetView: View {
                             zoomScale: $zoomScale,
                             steadyZoomScale: $steadyZoomScale
                         )
-                    case .svg(let url):
-                        SVGPreviewView(url: url, reloadToken: fileModDate)
                     case .pdf(let document):
                         PDFKitView(document: document)
                     case .unsupported(let kind):
@@ -298,7 +294,13 @@ struct PreviewWidgetView: View {
             }
 
             if Self.isSVG(url: url, utType: utType) {
-                return PreviewResult(content: .svg(url))
+                // Not in a web view, which would run the file's scripts and
+                // load what it links to.
+                guard let image = NSImage(contentsOf: url), image.size.width > 0, image.size.height > 0 else {
+                    return PreviewResult(content: .unsupported(utType.localizedDescription ?? utType.identifier))
+                }
+                // Sharp at any size, so there's never a larger one to load.
+                return PreviewResult(content: .image(image), isImage: true, loadedDimension: .greatestFiniteMagnitude)
             } else if utType.conforms(to: .pdf) {
                 if let document = PDFDocument(url: url) {
                     return PreviewResult(content: .pdf(document))
@@ -379,49 +381,6 @@ struct PreviewWidgetView: View {
                 }
             }
         }
-    }
-}
-
-private struct SVGPreviewView: NSViewRepresentable {
-    let url: URL
-    let reloadToken: Date?
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator()
-    }
-
-    func makeNSView(context: Context) -> WKWebView {
-        let webView = WKWebView()
-        webView.allowsMagnification = true
-        webView.setValue(false, forKey: "drawsBackground")
-        loadSVG(in: webView, context: context)
-        return webView
-    }
-
-    func updateNSView(_ webView: WKWebView, context: Context) {
-        guard context.coordinator.url != url || context.coordinator.reloadToken != reloadToken else { return }
-        loadSVG(in: webView, context: context)
-    }
-
-    private func loadSVG(in webView: WKWebView, context: Context) {
-        context.coordinator.url = url
-        context.coordinator.reloadToken = reloadToken
-        guard let data = try? Data(contentsOf: url) else {
-            webView.loadHTMLString("<html><body style=\"margin:0;font:12px -apple-system;color:#666;display:flex;align-items:center;justify-content:center;\">Unable to load SVG</body></html>", baseURL: nil)
-            return
-        }
-
-        webView.load(
-            data,
-            mimeType: "image/svg+xml",
-            characterEncodingName: "utf-8",
-            baseURL: url.deletingLastPathComponent()
-        )
-    }
-
-    final class Coordinator {
-        var url: URL?
-        var reloadToken: Date?
     }
 }
 
