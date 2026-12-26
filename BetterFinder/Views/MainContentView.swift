@@ -107,7 +107,7 @@ private struct StableFileList: View, Equatable {
             errorMessage: viewModel.errorMessage,
             expandedFolders: viewModel.expandedFolders,
             onSort: { viewModel.toggleSort(by: $0) },
-            onOpen: { viewModel.openItem($0) },
+            onOpen: { viewModel.openItems($0, clicked: $1) },
             onToggleExpand: { viewModel.toggleExpanded($0) },
             viewMode: viewModel.viewMode,
             onCopy: { viewModel.copyItems($0) },

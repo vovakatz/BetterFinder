@@ -388,6 +388,27 @@ final class FileListViewModel {
         }
     }
 
+    /// Opens a file in its app. Tests replace it.
+    @ObservationIgnored var openFile: (URL) -> Void = { NSWorkspace.shared.open($0) }
+
+    /// Opens all of the items, as in Finder. The pane can show only one folder,
+    /// so from several it's the one that was clicked, or else the first.
+    func openItems(_ ids: Set<FileItem.ID>, clicked: FileItem.ID? = nil) {
+        var folder: FileItem?
+        for item in displayItems.lazy.map(\.fileItem) where ids.contains(item.id) {
+            if !opensInPane(item) {
+                openFile(item.url)
+            } else if folder == nil || item.id == clicked {
+                folder = item
+            }
+        }
+        if let folder { openItem(folder) }
+    }
+
+    private func opensInPane(_ item: FileItem) -> Bool {
+        item.isDirectory || !item.url.isFileURL || linkedFolder(of: item.url) != nil
+    }
+
     func openItem(_ item: FileItem) {
         let scheme = item.url.scheme
         if scheme == "network" {
@@ -400,7 +421,7 @@ final class FileListViewModel {
         } else if let folder = linkedFolder(of: item.url) {
             navigate(to: folder)
         } else {
-            NSWorkspace.shared.open(item.url)
+            openFile(item.url)
         }
     }
 

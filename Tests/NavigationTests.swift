@@ -282,4 +282,38 @@ func runNavigationTests() async {
         odd.networkMounts[URL(filePath: "/Volumes/docs")] = (hostname: "a b", shareName: "Docs")
         check(odd.pathComponents.map(\.name) == ["Network", "a b", "Docs"] && odd.parentURL == URL(string: "network://"), "odd server name: leads to the Network list")
     }
+
+    await test("opening several items") { box in
+        for name in ["a.txt", "b.txt", "c.txt", "d.txt"] { try box.file(name) }
+        try box.file("one/inside-one"); try box.file("two/inside-two")
+        let pane = await open(box.root)
+        var opened: [String] = []
+        pane.openFile = { opened.append($0.lastPathComponent) }
+        @MainActor func openItems(_ names: [String], clicked: String? = nil) async -> [String] {
+            opened = []
+            // Selected items come without an order.
+            pane.openItems(Set(names.map { name in pane.displayItems.first { $0.fileItem.name == name }!.id }),
+                           clicked: clicked.map { name in pane.displayItems.first { $0.fileItem.name == name }!.id })
+            await waitUntilLoaded(pane)
+            return opened
+        }
+
+        for _ in 0..<5 {
+            let all = await openItems(["d.txt", "b.txt", "a.txt"], clicked: "b.txt")
+            check(all == ["a.txt", "b.txt", "d.txt"], "open: every selected file, in the list's order \(all)")
+        }
+        let one = await openItems(["c.txt"])
+        check(one == ["c.txt"], "open: a single file")
+        let none = await openItems([])
+        check(none.isEmpty && pane.currentURL.isSameLocation(as: box.root), "open: nothing selected")
+
+        // A pane can show only one of the folders.
+        let mixed = await openItems(["one", "two", "a.txt"], clicked: "two")
+        check(mixed == ["a.txt"] && names(pane) == ["inside-two"], "open: files, and the folder that was clicked \(mixed) \(names(pane))")
+        pane.goBack()
+        await waitUntilLoaded(pane)
+        check(names(pane).count == 6, "open: one step back from it \(names(pane))")
+        _ = await openItems(["two", "one"])
+        check(names(pane) == ["inside-one"], "open: the first folder if none was clicked \(names(pane))")
+    }
 }

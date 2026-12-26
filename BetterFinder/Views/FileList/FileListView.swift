@@ -32,7 +32,8 @@ struct FileListView: View {
     let errorMessage: String?
     let expandedFolders: Set<URL>
     let onSort: (SortField) -> Void
-    let onOpen: (FileItem) -> Void
+    /// Gets the items to open, and the one that was double-clicked, if known.
+    let onOpen: (Set<FileItem.ID>, FileItem.ID?) -> Void
     let onToggleExpand: (FileItem) -> Void
     var viewMode: ViewMode = .list
 
@@ -86,13 +87,11 @@ struct FileListView: View {
         // Capture the Binding (not its value) so closures read current
         // selection at call time — body may not re-evaluate on selection change.
         let selBinding = $selection
-        let _ = doubleClickProxy.updateDoubleClickAction { [displayItems, onOpen] in
+        let _ = doubleClickProxy.updateDoubleClickAction { [displayItems, onOpen] row in
             doubleClickProxy.cancelPendingRename()
             renamingURL = nil
-            let currentSelection = selBinding.wrappedValue
-            guard let selectedURL = currentSelection.first,
-                  let displayItem = displayItems.first(where: { $0.id == selectedURL }) else { return }
-            onOpen(displayItem.fileItem)
+            let clicked = row.flatMap { displayItems.indices.contains($0) ? displayItems[$0].id : nil }
+            onOpen(selBinding.wrappedValue, clicked)
         }
         let _ = doubleClickProxy.updateSingleClickAction { [displayItems, doubleClickProxy] in
             let currentSelection = selBinding.wrappedValue
@@ -389,9 +388,7 @@ struct FileListView: View {
 
         Button("Open") {
             selection = targetURLs
-            for displayItem in selectedItems {
-                onOpen(displayItem.fileItem)
-            }
+            onOpen(targetURLs, nil)
         }
 
         if scheme != "network" && scheme != "smb" && scheme != "afp" {
@@ -571,9 +568,7 @@ struct FileListView: View {
     }
 
     private func openSelected() {
-        guard let selectedURL = selection.first,
-              let displayItem = displayItems.first(where: { $0.id == selectedURL }) else { return }
-        onOpen(displayItem.fileItem)
+        onOpen(selection, nil)
     }
 }
 
@@ -620,14 +615,15 @@ private struct NewItemSheet: View {
 }
 
 private class DoubleClickProxy {
-    var onDoubleClick: (() -> Void)?
+    /// Gets the list row that was clicked, if there is one.
+    var onDoubleClick: ((Int?) -> Void)?
     var onSingleClick: (() -> Void)?
     var isHovered = false
     var monitor: Any?
     var pendingRenameWork: DispatchWorkItem?
     var nameHoverURL: URL?
 
-    func updateDoubleClickAction(_ action: @escaping () -> Void) {
+    func updateDoubleClickAction(_ action: @escaping (Int?) -> Void) {
         onDoubleClick = action
     }
 
@@ -657,15 +653,24 @@ private class DoubleClickProxy {
             }
             // Ignore clicks that are reactivating the window (e.g. switching back from another app)
             guard event.window?.isKeyWindow == true else { return event }
+            let view = event.window?.contentView?.hitTest(event.locationInWindow)
+            // In a name that's being edited, they place the cursor or select a word.
+            if view is NSTextView || (view as? NSTextField)?.isEditable == true { return event }
             if event.clickCount == 2 {
                 self.cancelPendingRename()
-                self.onDoubleClick?()
+                self.onDoubleClick?(Self.row(of: view, at: event))
             } else if event.clickCount == 1 {
                 self.cancelPendingRename()
                 self.onSingleClick?()
             }
             return event
         }
+    }
+
+    private static func row(of view: NSView?, at event: NSEvent) -> Int? {
+        guard let table = sequence(first: view, next: { $0?.superview }).lazy.compactMap({ $0 as? NSTableView }).first else { return nil }
+        let row = table.row(at: table.convert(event.locationInWindow, from: nil))
+        return row >= 0 ? row : nil
     }
 
     func stopMonitoring() {
