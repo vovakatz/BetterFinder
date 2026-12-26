@@ -8,6 +8,6 @@ struct BottomPanelView: View {
     var body: some View {
         WidgetSlotView(widgetType: $widgetType, selectedURLs: $selectedItems, currentDirectory: currentDirectory)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(.white)
+            .background(Color(nsColor: .textBackgroundColor))
     }
 }

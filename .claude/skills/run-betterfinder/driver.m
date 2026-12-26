@@ -567,6 +567,9 @@ static void runStep(NSString *line) {
         logLine(@"activate");
     } else if ([command isEqual:@"scroll"]) {
         scrollAt(args[0].doubleValue, args[1].doubleValue, args[2].doubleValue);
+    } else if ([command isEqual:@"appearance"]) {
+        NSApp.appearance = [NSAppearance appearanceNamed:[rest isEqual:@"dark"] ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+        logLine(@"%@", line);
     } else if ([command isEqual:@"menubar"]) {
         NSMenu *menu = nil;
         for (NSMenuItem *item in NSApp.mainMenu.itemArray) if ([item.submenu.title isEqual:rest]) menu = item.submenu;

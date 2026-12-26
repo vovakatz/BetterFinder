@@ -26,7 +26,7 @@ struct RenameTextField: NSViewRepresentable {
         field.font = .systemFont(ofSize: fontSize)
         field.isBordered = true
         field.isBezeled = false
-        field.backgroundColor = .white
+        field.backgroundColor = .textBackgroundColor
         field.drawsBackground = true
         field.focusRingType = .none
         field.delegate = context.coordinator

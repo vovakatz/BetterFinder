@@ -234,7 +234,7 @@ private struct BreadcrumbItem: View {
                 .padding(.vertical, 2)
                 .background(
                     RoundedRectangle(cornerRadius: 4)
-                        .fill(isHovered ? Color.black.opacity(0.08) : Color.clear)
+                        .fill(isHovered ? Color.primary.opacity(0.08) : Color.clear)
                 )
         }
         .buttonStyle(.plain)

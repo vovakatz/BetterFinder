@@ -89,6 +89,11 @@ struct ContentView: View {
         bottomPanelHeight ?? (centerPanelHeight * 0.3)
     }
 
+    private static let toolbarColor = Color(nsColor: NSColor(name: nil) { appearance in
+        let isDark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        return isDark ? .windowBackgroundColor : NSColor(white: 0xE5 / 255, alpha: 1)
+    })
+
     private var activeVM: FileListViewModel {
         showDualPane && activePaneIsSecond ? secondFileListVM : fileListVM
     }
@@ -198,7 +203,7 @@ struct ContentView: View {
             Color.clear.onAppear { totalWidth = geo.size.width }
                 .onChange(of: geo.size.width) { _, w in totalWidth = w }
         })
-        .toolbarBackground(Color(red: 0xE5/255.0, green: 0xE5/255.0, blue: 0xE5/255.0), for: .windowToolbar)
+        .toolbarBackground(Self.toolbarColor, for: .windowToolbar)
         .toolbarBackgroundVisibility(.visible, for: .windowToolbar)
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

@@ -45,6 +45,6 @@ struct RightPanelView: View {
                     .frame(height: bottomHeight)
             }
         }
-        .background(.white)
+        .background(Color(nsColor: .textBackgroundColor))
     }
 }
