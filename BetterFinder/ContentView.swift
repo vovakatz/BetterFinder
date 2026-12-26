@@ -301,6 +301,8 @@ struct ContentView: View {
                 if !activeVM.selectedItems.isEmpty { activeVM.moveToTrash(activeVM.selectedItems) }
             case .selectAll:
                 activeVM.selectedItems = Set(activeVM.displayItems.map(\.id))
+            case .refresh:
+                activeVM.refreshNow()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in

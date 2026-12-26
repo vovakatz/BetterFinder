@@ -30,7 +30,7 @@ final class FileListViewModel {
     private let fileSystemService = FileSystemService()
     let network: NetworkSession
     let tagQueryService = TagQueryService()
-    private let xattrObserver = TagFSEventsObserver()
+    private let folderObserver = FolderObserver()
 
     /// Changed only by `show`.
     private(set) var mode: FileListMode = .directory(URL(fileURLWithPath: NSHomeDirectory()))
@@ -138,6 +138,7 @@ final class FileListViewModel {
     private var directoryMonitors: [URL: DispatchSourceFileSystemObject] = [:]
     private var refreshDebounceTask: Task<Void, Never>?
     private var pollingTask: Task<Void, Never>?
+    @ObservationIgnored private var changeRefreshTask: Task<Void, Never>?
     /// Goes up when the location changes or reloads. A load that finishes under
     /// a different number is out of date, and its results are dropped.
     private var loadID = 0
@@ -267,12 +268,15 @@ final class FileListViewModel {
         self.viewMode = stored.viewMode ?? defaults.defaultViewMode
         self.sortCriteria = stored.sortCriteria ?? defaults.defaultSortCriteria
         self.showHiddenFiles = stored.showHiddenFiles ?? defaults.showHiddenFilesByDefault
-        setupXattrObserver()
-        xattrObserver.start(watching: resolvedStart)
+        setupFolderObserver()
+        folderObserver.start(watching: resolvedStart)
     }
 
-    private func setupXattrObserver() {
-        xattrObserver.onXattrChange = { [weak self] url in
+    private func setupFolderObserver() {
+        folderObserver.onFilesChange = { [weak self] folders in
+            MainActor.assumeIsolated { self?.filesChanged(in: folders) }
+        }
+        folderObserver.onXattrChange = { [weak self] url in
             guard let self else { return }
             Task { @MainActor in
                 await self.refreshTags(for: [url])
@@ -283,7 +287,7 @@ final class FileListViewModel {
     deinit {
         for source in directoryMonitors.values { source.cancel() }
         pollingTask?.cancel()
-        xattrObserver.stop()
+        folderObserver.stop()
     }
 
     /// Switches the pane to a folder or tag. Every change of location goes
@@ -311,11 +315,11 @@ final class FileListViewModel {
 
         switch newMode {
         case .directory(let url):
-            xattrObserver.start(watching: url)
+            folderObserver.start(watching: url)
             applyResolvedSettings(for: url.path)
             Task { await reload() }
         case .tagQuery(let tag):
-            xattrObserver.stop()
+            folderObserver.stop()
             startTagQuery(tag)
         }
     }
@@ -663,7 +667,7 @@ final class FileListViewModel {
         stopAllMonitors()
         guard currentURL.isFileURL else { return }
         addMonitor(for: currentURL)
-        startPolling()
+        updatePolling()
     }
 
     func updateExpandedMonitors() {
@@ -677,6 +681,7 @@ final class FileListViewModel {
         for url in desired.subtracting(monitored) {
             addMonitor(for: url)
         }
+        updatePolling()
     }
 
     private func addMonitor(for url: URL) {
@@ -713,10 +718,27 @@ final class FileListViewModel {
         directoryMonitors.removeAll()
         pollingTask?.cancel()
         pollingTask = nil
+        changeRefreshTask?.cancel()
+        changeRefreshTask = nil
     }
 
-    private func startPolling() {
-        pollingTask?.cancel()
+    /// Whether a folder is on another computer. macOS usually doesn't report
+    /// changes that others make there. Tests replace it.
+    @ObservationIgnored var isOnNetwork: (URL) -> Bool = { !$0.isOnLocalDisk }
+    var isPolling: Bool { pollingTask != nil }
+
+    private var openNetworkFolders: [URL] {
+        ([currentURL] + expandedFolders).filter { $0.isFileURL && isOnNetwork($0) }
+    }
+
+    /// Checks folders on other computers every 2 seconds, as long as any are open.
+    private func updatePolling() {
+        guard !openNetworkFolders.isEmpty else {
+            pollingTask?.cancel()
+            pollingTask = nil
+            return
+        }
+        guard pollingTask == nil else { return }
         pollingTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
@@ -726,47 +748,49 @@ final class FileListViewModel {
         }
     }
 
-    private func refreshIfChanged() async {
-        if isTagView { return }
-        guard currentURL.isFileURL else { return }
-        // Build lookup of cached modification dates from items and all expanded childItems
-        var cachedModDates: [URL: Date] = [:]
-        for item in items {
-            if let date = item.dateModified { cachedModDates[item.url] = date }
-        }
-        for (_, children) in childItems {
-            for item in children {
-                if let date = item.dateModified { cachedModDates[item.url] = date }
+    /// Returns whether anything had changed in the open network folders.
+    @discardableResult
+    func refreshIfChanged() async -> Bool {
+        guard !isTagView, !isLoading else { return false }
+        let id = loadID
+        for folder in openNetworkFolders {
+            let shown = folder == currentURL ? items : childItems[folder]
+            guard let shown else { continue }
+            let changed = await fileSystemService.hasChanged(folder, since: shown, showHiddenFiles: showHiddenFiles)
+            guard id == loadID else { return false }
+            if changed {
+                await refresh()
+                return true
             }
         }
-        // Directories to check: current dir + all expanded folders
-        var dirsToCheck = [currentURL]
-        dirsToCheck.append(contentsOf: expandedFolders.filter { $0.isFileURL })
-        let snapshot = cachedModDates
-        let dirs = dirsToCheck
-        let changed: Bool = await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
-                for dir in dirs {
-                    guard let enumerator = FileManager.default.enumerator(
-                        at: dir,
-                        includingPropertiesForKeys: [.contentModificationDateKey],
-                        options: [.skipsSubdirectoryDescendants]
-                    ) else { continue }
-                    for case let fileURL as URL in enumerator {
-                        if let values = try? fileURL.resourceValues(forKeys: [.contentModificationDateKey]),
-                           let modDate = values.contentModificationDate,
-                           let cachedDate = snapshot[fileURL],
-                           modDate != cachedDate {
-                            continuation.resume(returning: true)
-                            return
-                        }
-                    }
-                }
-                continuation.resume(returning: false)
+        return false
+    }
+
+    /// The Refresh command.
+    func refreshNow() {
+        Task {
+            // A server is asked again, and so is a folder that couldn't be opened.
+            if isTagView || currentURL.isFileURL && errorMessage == nil {
+                await refresh()
+            } else {
+                await reload()
             }
         }
-        if changed {
-            await refresh()
+    }
+
+    /// Files in these folders were changed, perhaps in ones that aren't open.
+    private func filesChanged(in folders: Set<String>?) {
+        guard !isTagView, currentURL.isFileURL, changeRefreshTask == nil else { return }
+        if let folders {
+            let open = ([currentURL] + expandedFolders).lazy.filter(\.isFileURL).map(\.fullyResolvedPath)
+            guard open.contains(where: folders.contains) else { return }
+        }
+        // A file that's being written changes all the time, so not at once.
+        changeRefreshTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled, let self else { return }
+            self.changeRefreshTask = nil
+            await self.refresh()
         }
     }
 

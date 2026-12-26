@@ -61,6 +61,31 @@ struct FileSystemService {
         }
     }
 
+    /// Whether a folder's contents differ from what was loaded. False if it
+    /// can't be read, such as while a server is out of reach.
+    func hasChanged(_ folder: URL, since items: [FileItem], showHiddenFiles: Bool) async -> Bool {
+        let known = Dictionary(items.map { ($0.url.lastPathComponent, FileState($0.dateModified, $0.fileSize)) }) { first, _ in first }
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
+                let contents = try? FileManager.default.contentsOfDirectory(
+                    at: folder, includingPropertiesForKeys: Array(keys), options: showHiddenFiles ? [] : [.skipsHiddenFiles]
+                )
+                guard let contents else { return continuation.resume(returning: false) }
+                let current = contents.compactMap { url in
+                    (try? url.resourceValues(forKeys: keys)).map { (url.lastPathComponent, FileState($0.contentModificationDate, Int64($0.fileSize ?? 0))) }
+                }
+                continuation.resume(returning: current.count != known.count || current.contains { known[$0.0] != $0.1 })
+            }
+        }
+    }
+
+    private nonisolated struct FileState: Equatable, Sendable {
+        let date: Date?
+        let size: Int64
+        init(_ date: Date?, _ size: Int64) { self.date = date; self.size = size }
+    }
+
     private nonisolated func loadMetadata(
         of url: URL,
         showHiddenFiles: Bool,

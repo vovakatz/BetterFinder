@@ -144,7 +144,11 @@ Drag the thin handles between column headers to resize columns. Each column has 
 
 ### Real-Time Updates
 
-The file list monitors the current directory (and all expanded subdirectories) for changes. When files are created, deleted, or modified by any application, the list updates automatically within about 200 milliseconds.
+The file list monitors the current directory (and all expanded subdirectories) for changes. When files are created or deleted by any application, the list updates automatically within about 200 milliseconds. Changes to a file's size or date show up within about 2 seconds.
+
+macOS doesn't report changes that other computers make on a network share, so BetterFinder checks open network folders every 2 seconds.
+
+Choose **View > Refresh** (Cmd+R) to update the active pane yourself. It also tries again to open a folder or server that couldn't be opened.
 
 ### Error States
 
@@ -642,6 +646,7 @@ Monitoring starts when the widget appears and stops automatically when it is hid
 | Cmd+A | Select all items in the active pane |
 | Cmd+Delete | Move selected items to Trash |
 | Cmd+K | Connect to Server |
+| Cmd+R | Refresh the active pane |
 | Arrow keys | Move the selection. Hold Shift to extend it |
 | Return | Open selected items (navigate into folder or open files) |
 

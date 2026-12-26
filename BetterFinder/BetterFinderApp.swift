@@ -29,6 +29,13 @@ struct BetterFinderApp: App {
                 .keyboardShortcut(.delete, modifiers: .command)
             }
             CommandGroup(replacing: .textEditing) {}
+            CommandGroup(before: .toolbar) {
+                Button("Refresh") {
+                    MenuCommand.refresh.send()
+                }
+                .keyboardShortcut("r", modifiers: .command)
+                Divider()
+            }
         }
 
         Settings {
@@ -86,7 +93,7 @@ final class WindowResponder: NSResponder, NSMenuItemValidation {
 /// Sent to every window, which checks whether it's in front. A `FocusedValue`
 /// would be simpler, but it's nil when the menu's actions run.
 enum MenuCommand {
-    case connectToServer, moveToTrash, selectAll
+    case connectToServer, moveToTrash, selectAll, refresh
 
     static let notification = Notification.Name("menuCommand")
 

@@ -25,6 +25,11 @@ extension URL {
         (try? FileManager.default.attributesOfItem(atPath: path)) != nil
     }
 
+    /// False on a server's disk.
+    nonisolated var isOnLocalDisk: Bool {
+        (try? resourceValues(forKeys: [.volumeIsLocalKey]))?.volumeIsLocal ?? true
+    }
+
     /// The path with symlinks in the parent folders resolved, but not in the
     /// item itself, so a link and its target stay different items.
     nonisolated var pathWithResolvedParent: String {

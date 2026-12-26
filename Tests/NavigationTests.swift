@@ -429,4 +429,16 @@ func runNavigationTests() async {
         try? await Task.sleep(for: .milliseconds(200))
         check(names(pane) == ["x", "y"] && selected().isEmpty, "select new: nothing in another folder \(names(pane)) \(selected())")
     }
+
+    await test("refresh command") { box in
+        try box.file("closed/a")
+        try box.chmod("closed", 0)
+        defer { try? box.chmod("closed", 0o755) }
+        let pane = await open(box.url("closed"))
+        check(pane.errorMessage != nil, "refresh: folder can't be opened")
+        try box.chmod("closed", 0o755)
+        pane.refreshNow()
+        await waitUntil { names(pane) == ["a"] }
+        check(names(pane) == ["a"] && pane.errorMessage == nil, "refresh: tries again \(names(pane)) \(pane.errorMessage ?? "")")
+    }
 }
