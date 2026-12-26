@@ -55,7 +55,7 @@ nonisolated struct FileItem: Identifiable, SortableFile {
             guard let dateModified else { return "--" }
             return Self.dateFormatter.string(from: dateModified)
         }()
-        self.fileSizeDisplay = fileSizeDisplay ?? (isDirectory ? "--" : ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file))
+        self.fileSizeDisplay = fileSizeDisplay ?? (isDirectory || isPackage ? "--" : ByteCountFormatter.string(fromByteCount: fileSize, countStyle: .file))
         self.tags = tags
     }
 }

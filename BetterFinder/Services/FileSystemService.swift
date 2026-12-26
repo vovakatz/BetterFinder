@@ -119,4 +119,18 @@ struct FileSystemService {
 
         return criteria.sort(items)
     }
+
+    /// The size of everything in a folder or package, hidden files included.
+    nonisolated static func totalSize(of url: URL) -> Int64 {
+        let keys: [URLResourceKey] = [.fileSizeKey, .isDirectoryKey]
+        guard let enumerator = FileManager.default.enumerator(at: url, includingPropertiesForKeys: keys) else { return 0 }
+
+        var total: Int64 = 0
+        for case let fileURL as URL in enumerator {
+            guard let values = try? fileURL.resourceValues(forKeys: Set(keys)),
+                  values.isDirectory != true else { continue }
+            total += Int64(values.fileSize ?? 0)
+        }
+        return total
+    }
 }

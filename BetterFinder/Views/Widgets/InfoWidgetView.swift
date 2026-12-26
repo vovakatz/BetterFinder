@@ -608,30 +608,12 @@ struct InfoWidgetView: View {
     private func calculateFolderSize(_ url: URL) {
         calculatingFolderSizeURLs.insert(url)
         Task.detached {
-            let size = Self.totalSize(of: url)
+            let size = FileSystemService.totalSize(of: url)
             await MainActor.run {
                 calculatedFolderSizes[url] = size
                 calculatingFolderSizeURLs.remove(url)
             }
         }
-    }
-
-    nonisolated private static func totalSize(of url: URL) -> Int64 {
-        let fm = FileManager.default
-        let keys: [URLResourceKey] = [.fileSizeKey, .isDirectoryKey]
-        guard let enumerator = fm.enumerator(
-            at: url,
-            includingPropertiesForKeys: keys,
-            options: [.skipsHiddenFiles]
-        ) else { return 0 }
-
-        var total: Int64 = 0
-        for case let fileURL as URL in enumerator {
-            guard let values = try? fileURL.resourceValues(forKeys: Set(keys)),
-                  values.isDirectory != true else { continue }
-            total += Int64(values.fileSize ?? 0)
-        }
-        return total
     }
 
     private func fetchMetadata() {

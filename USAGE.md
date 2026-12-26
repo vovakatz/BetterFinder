@@ -467,7 +467,7 @@ Displays comprehensive metadata for the currently selected file.
 
 **Basic Info:**
 - Name, Kind (e.g., "PDF Document"), UTI identifier
-- Size — for files: logical size, data bytes, and physical (allocated) bytes. For directories: a **Calculate** button that recursively computes the total size (runs in the background with a spinner).
+- Size — for files: logical size, data bytes, and physical (allocated) bytes. For folders and packages, such as apps: a **Calculate** button that computes the total size, hidden files included (runs in the background with a spinner).
 
 **Image Metadata** (for image files only):
 - Dimensions (width x height in pixels)

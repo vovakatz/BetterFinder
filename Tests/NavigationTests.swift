@@ -441,4 +441,22 @@ func runNavigationTests() async {
         await waitUntil { names(pane) == ["a"] }
         check(names(pane) == ["a"] && pane.errorMessage == nil, "refresh: tries again \(names(pane)) \(pane.errorMessage ?? "")")
     }
+
+    await test("sizes of packages and folders") { box in
+        try box.file("folder/App.app/Contents/Info.plist", String(repeating: "a", count: 3000))
+        try box.file("folder/App.app/Contents/.hidden", String(repeating: "b", count: 200))
+        try box.file("folder/App.app/Contents/.git/objects/x", String(repeating: "c", count: 10))
+        try box.file("folder/file", String(repeating: "d", count: 5))
+        try box.file("elsewhere/big", String(repeating: "e", count: 90_000))
+        try FileManager.default.createSymbolicLink(at: box.url("folder/App.app/link"), withDestinationURL: box.url("elsewhere"))
+        let pane = FileListViewModel(startURL: box.url("folder"))
+        await pane.reload()
+        let sizes = Dictionary(uniqueKeysWithValues: pane.items.map { ($0.name, $0.fileSizeDisplay) })
+        check(pane.items.first { $0.name.hasPrefix("App") }?.isPackage == true, "sizes: a package")
+        check(sizes["App.app"] == "--", "sizes: package has none in the list \(sizes)")
+        check(sizes["file"]?.contains("5") == true, "sizes: file has one")
+        let link = Int64("elsewhere".utf8.count + box.root.path.utf8.count + 1)
+        let total = FileSystemService.totalSize(of: box.url("folder/App.app"))
+        check(total == 3210 + link, "sizes: hidden files count, but not what links lead to \(total)")
+    }
 }
