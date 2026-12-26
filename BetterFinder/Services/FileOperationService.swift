@@ -99,7 +99,7 @@ struct FileOperationResult: Sendable {
 }
 
 struct FileOperationService: Sendable {
-    private enum PlannedNodeKind {
+    private nonisolated enum PlannedNodeKind {
         case directory
         case item
     }
@@ -249,7 +249,11 @@ struct FileOperationService: Sendable {
 
                         switch node.kind {
                         case .directory:
-                            try fileManager.createDirectory(at: node.destination, withIntermediateDirectories: true)
+                            // Private until it gets the original's permissions below.
+                            try fileManager.createDirectory(
+                                at: node.destination, withIntermediateDirectories: true,
+                                attributes: [.posixPermissions: 0o700]
+                            )
                         case .item:
                             let parentDirectory = node.destination.deletingLastPathComponent()
                             try fileManager.createDirectory(at: parentDirectory, withIntermediateDirectories: true)
@@ -258,6 +262,11 @@ struct FileOperationService: Sendable {
 
                         completedUnitCount += 1
                         report(node.source.lastPathComponent)
+                    }
+                    // After the contents, which may not be allowed into a
+                    // read-only folder and would change its date. Deepest first.
+                    for node in plan.nodes.reversed() where node.kind == .directory {
+                        copyFolderMetadata(from: node.source, to: node.destination, fileManager: fileManager)
                     }
                     // The copy is complete. Deleting the original can fail
                     // partway, so from here on the copy must be kept.
@@ -469,6 +478,16 @@ struct FileOperationService: Sendable {
         }
 
         return nodes
+    }
+
+    /// Copies permissions, dates, tags and other attributes, as far as the
+    /// destination's disk can store them. Files get theirs from `copyItem`.
+    private nonisolated func copyFolderMetadata(from source: URL, to destination: URL, fileManager: FileManager) {
+        copyfile(source.path, destination.path, nil, copyfile_flags_t(COPYFILE_METADATA | COPYFILE_NOFOLLOW))
+        // `copyfile` leaves this out.
+        if let created = (try? fileManager.attributesOfItem(atPath: source.path))?[.creationDate] {
+            try? fileManager.setAttributes([.creationDate: created], ofItemAtPath: destination.path)
+        }
     }
 
     /// Deletes the originals of a move to another disk, once they're all copied.

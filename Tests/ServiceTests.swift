@@ -41,6 +41,29 @@ func withVolume(_ box: Sandbox, size: String = "10m", _ body: () async throws ->
     try await body()
 }
 
+/// Permissions, dates and extended attributes, as text that can be compared.
+private func metadata(_ url: URL) -> String {
+    var info = stat()
+    guard lstat(url.path, &info) == 0 else { return "missing" }
+    var list = [CChar](repeating: 0, count: 4096)
+    let length = listxattr(url.path, &list, list.count, XATTR_NOFOLLOW)
+    let names = length > 0 ? list[..<length].split(separator: 0).map { String(decoding: $0.map(UInt8.init(bitPattern:)), as: UTF8.self) }.sorted() : []
+    let mode = String(info.st_mode & 0o7777, radix: 8)
+    return "\(mode) modified \(info.st_mtimespec.tv_sec) created \(info.st_birthtimespec.tv_sec) flags \(info.st_flags) \(names)"
+}
+
+/// A folder with a subfolder, both with their own permissions, tag and dates.
+private func makeFolderWithMetadata(_ box: Sandbox) throws -> (outer: URL, inner: URL) {
+    try box.file("src/outer/inner/file", "text"); try box.file("src/outer/other")
+    let outer = box.url("src/outer"), inner = box.url("src/outer/inner")
+    for (url, mode, days) in [(inner, 0o500, 200.0), (outer, 0o700, 100.0)] {
+        check(setxattr(url.path, "com.apple.metadata:_kMDItemUserTags", "x", 1, 0, 0) == 0, "metadata: tagged")
+        let date = Date(timeIntervalSince1970: 1_600_000_000 + days * 86400)
+        try FileManager.default.setAttributes([.posixPermissions: mode, .creationDate: date.addingTimeInterval(-3600), .modificationDate: date], ofItemAtPath: url.path)
+    }
+    return (outer, inner)
+}
+
 func runServiceTests() async {
     await test("replace a file by copy") { box in
         let source = try box.file("src/a", "new")
@@ -212,5 +235,38 @@ func runServiceTests() async {
             })
             check(both.errors.count == 2 && both.errors.last?.contains("“new”") == true, "undeletable folder: kept files reported too \(both.errors)")
         }
+    }
+
+    await test("copy a folder's own metadata") { box in
+        let (outer, inner) = try makeFolderWithMetadata(box)
+        let expected = (metadata(outer), metadata(inner))
+        defer { for path in ["src/outer/inner", "dest/inner"] { try? box.chmod(path, 0o700) } }
+        let result = run(.copy, outer, to: box.url("dest"))
+        check(result.allSucceeded, "folder metadata: copied \(result.errors)")
+        check(metadata(box.url("dest")) == expected.0, "folder metadata: outer \(metadata(box.url("dest"))) from \(expected.0)")
+        check(metadata(box.url("dest/inner")) == expected.1, "folder metadata: inner \(metadata(box.url("dest/inner"))) from \(expected.1)")
+        check(box.read("dest/inner/file") == "text", "folder metadata: contents of a folder that can't be written to")
+    }
+
+    await test("move a folder's own metadata to another volume") { box in
+        try await withVolume(box) {
+            let (outer, _) = try makeFolderWithMetadata(box)
+            // Otherwise what's inside couldn't be deleted afterwards.
+            try box.chmod("src/outer/inner", 0o700)
+            let expected = (metadata(outer), metadata(box.url("src/outer/inner")))
+            let result = run(.move, outer, to: box.url("volume/f"))
+            check(result.allSucceeded && !outer.itemExists, "volume metadata: moved \(result.errors)")
+            check(metadata(box.url("volume/f")) == expected.0 && metadata(box.url("volume/f/inner")) == expected.1,
+                  "volume metadata: kept \(metadata(box.url("volume/f")))")
+        }
+    }
+
+    await test("cancel a copy of a folder that can't be written to") { box in
+        let (outer, _) = try makeFolderWithMetadata(box)
+        defer { try? box.chmod("src/outer/inner", 0o700) }
+        let started = Flag()
+        _ = run(.copy, outer, to: box.url("dest/f"), isCancelled: { started.isSet },
+                progress: { if $0.currentItemName == "file" { started.isSet = true } })
+        check(box.names("dest").isEmpty, "read-only folder: cancelled copy removed \(box.names("dest"))")
     }
 }
