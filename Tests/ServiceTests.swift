@@ -32,6 +32,15 @@ func hdiutil(_ arguments: [String]) throws {
     check(process.terminationStatus == 0, "hdiutil \(arguments.first ?? "")")
 }
 
+/// Attaches a second disk at "volume" in the sandbox while `body` runs.
+func withVolume(_ box: Sandbox, size: String = "10m", _ body: () async throws -> Void) async throws {
+    let image = box.url("disk.dmg").path, mount = try box.folder("volume")
+    try hdiutil(["create", "-quiet", "-size", size, "-fs", "APFS", "-volname", "bftests", image])
+    try hdiutil(["attach", "-quiet", "-nobrowse", "-mountpoint", mount.path, image])
+    defer { try? hdiutil(["detach", "-quiet", "-force", mount.path]) }
+    try await body()
+}
+
 func runServiceTests() async {
     await test("replace a file by copy") { box in
         let source = try box.file("src/a", "new")
@@ -132,25 +141,76 @@ func runServiceTests() async {
     }
 
     await test("move to another volume") { box in
-        let image = box.url("disk.dmg").path, mount = try box.folder("volume")
-        try hdiutil(["create", "-quiet", "-size", "10m", "-fs", "APFS", "-volname", "bftests", image])
-        try hdiutil(["attach", "-quiet", "-nobrowse", "-mountpoint", mount.path, image])
-        defer { try? hdiutil(["detach", "-quiet", "-force", mount.path]) }
+        try await withVolume(box) {
+            let source = try box.file("src/a", "new")
+            try box.file("volume/a", "old")
+            let moved = run(.move, source, to: box.url("volume/a"), replacing: true)
+            check(moved.allSucceeded, "volume move: succeeded")
+            check(box.read("volume/a") == "new" && box.names("src").isEmpty, "volume move: moved")
 
-        let source = try box.file("src/a", "new")
-        try box.file("volume/a", "old")
-        let moved = run(.move, source, to: box.url("volume/a"), replacing: true)
-        check(moved.allSucceeded, "volume move: succeeded")
-        check(box.read("volume/a") == "new" && box.names("src").isEmpty, "volume move: moved")
+            let stuck = try box.file("locked/b", "keep")
+            try box.file("volume/b", "old")
+            try box.chmod("locked", 0o555)
+            defer { try? box.chmod("locked", 0o755) }
+            let failed = run(.move, stuck, to: box.url("volume/b"), replacing: true)
+            check(failed.errors.count == 1, "undeletable original: reported")
+            check(box.read("volume/b") == "keep", "undeletable original: copy kept")
+            check(box.read("locked/b") == "keep", "undeletable original: still there")
+            check(!box.names("volume").contains { $0.contains(".betterfinder-") }, "undeletable original: no leftovers")
+        }
+    }
 
-        let stuck = try box.file("locked/b", "keep")
-        try box.file("volume/b", "old")
-        try box.chmod("locked", 0o555)
-        defer { try? box.chmod("locked", 0o755) }
-        let failed = run(.move, stuck, to: box.url("volume/b"), replacing: true)
-        check(failed.errors.count == 1, "undeletable original: reported")
-        check(box.read("volume/b") == "keep", "undeletable original: copy kept")
-        check(box.read("locked/b") == "keep", "undeletable original: still there")
-        check(!box.names("volume").contains { $0.contains(".betterfinder-") }, "undeletable original: no leftovers")
+    await test("move to another volume while the folder changes") { box in
+        try await withVolume(box) {
+            for name in ["1", "2", "3", "sub/4", "sub/5", "z/6"] { try box.file("src/f/\(name)", "old") }
+            let root = box.root
+            let result = run(.move, box.url("src/f"), to: box.url("volume/f"), progress: {
+                guard $0.currentItemName == "5" else { return }
+                // By now everything but z has been copied.
+                try? "edited".write(to: root.appending(path: "src/f/1"), atomically: true, encoding: .utf8)
+                // Same size and written in place, so only the date tells.
+                try? Data("new".utf8).write(to: root.appending(path: "src/f/2"))
+                try? "added".write(to: root.appending(path: "src/f/sub/new"), atomically: true, encoding: .utf8)
+                try? FileManager.default.removeItem(at: root.appending(path: "src/f/3"))
+            })
+            check(box.read("src/f/1") == "edited" && box.read("src/f/2") == "new", "changed during a move: edits kept")
+            check(box.read("src/f/sub/new") == "added", "changed during a move: new file kept")
+            check(box.names("src/f") == ["1", "2", "sub"] && box.names("src/f/sub") == ["new"], "changed during a move: the rest removed \(box.names("src/f"))")
+            check(box.names("volume/f") == ["1", "2", "3", "sub", "z"], "changed during a move: everything copied")
+            check(result.completedSources.isEmpty && result.errors.count == 1, "changed during a move: reported \(result.errors)")
+            check(["“1”", "“2”", "“new”"].allSatisfy { result.errors.first?.contains($0) == true }, "changed during a move: named \(result.errors)")
+        }
+    }
+
+    await test("move a folder to another volume") { box in
+        try await withVolume(box) {
+            try box.file("src/f/a/b/c", "deep"); try box.folder("src/f/empty")
+            try FileManager.default.createSymbolicLink(at: box.url("src/f/link"), withDestinationURL: try box.file("outside/kept"))
+            let result = run(.move, box.url("src/f"), to: box.url("volume/f"))
+            check(result.allSucceeded && result.completedSources.count == 1, "volume folder move: succeeded \(result.errors)")
+            check(box.names("src").isEmpty && box.read("volume/f/a/b/c") == "deep", "volume folder move: moved")
+            check(box.names("volume/f") == ["a", "empty", "link"] && box.names("outside") == ["kept"], "volume folder move: link not followed")
+        }
+    }
+
+    await test("move a folder that can't be removed to another volume") { box in
+        try await withVolume(box) {
+            for name in ["a/1", "locked/2", "z/3"] { try box.file("src/f/\(name)", "keep") }
+            try box.chmod("src/f/locked", 0o555)
+            defer { try? box.chmod("src/f/locked", 0o755) }
+            let result = run(.move, box.url("src/f"), to: box.url("volume/f"))
+            check(result.errors.count == 1 && result.completedSources.isEmpty, "undeletable folder: reported once \(result.errors)")
+            check(box.read("src/f/locked/2") == "keep" && box.read("volume/f/locked/2") == "keep", "undeletable folder: on both disks")
+            check(box.names("src/f") == ["locked"], "undeletable folder: the rest removed \(box.names("src/f"))")
+
+            try box.file("src/g/1"); try box.file("src/g/locked/2")
+            try box.chmod("src/g/locked", 0o555)
+            defer { try? box.chmod("src/g/locked", 0o755) }
+            let root = box.root
+            let both = run(.move, box.url("src/g"), to: box.url("volume/g"), progress: {
+                if $0.currentItemName == "2" { FileManager.default.createFile(atPath: root.appending(path: "src/g/new").path, contents: nil) }
+            })
+            check(both.errors.count == 2 && both.errors.last?.contains("“new”") == true, "undeletable folder: kept files reported too \(both.errors)")
+        }
     }
 }

@@ -11,6 +11,10 @@ nonisolated struct FileIdentity: Hashable, Sendable {
     init?(of url: URL) {
         var info = stat()
         guard lstat(url.path, &info) == 0 else { return nil }
+        self.init(info)
+    }
+
+    fileprivate init(_ info: stat) {
         device = info.st_dev
         inode = info.st_ino
         kind = info.st_mode & S_IFMT
@@ -36,5 +40,24 @@ nonisolated struct FileIdentity: Hashable, Sendable {
         }
 
         return identities
+    }
+}
+
+/// An item's identity along with its size and modification date, to tell
+/// whether it has been changed or replaced since.
+nonisolated struct FileVersion: Equatable, Sendable {
+    private let identity: FileIdentity
+    private let size: off_t
+    private let seconds: Int
+    private let nanoseconds: Int
+
+    /// Nil if there is nothing at `url`. Doesn't follow a symlink.
+    init?(of url: URL) {
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { return nil }
+        identity = FileIdentity(info)
+        size = info.st_size
+        seconds = info.st_mtimespec.tv_sec
+        nanoseconds = info.st_mtimespec.tv_nsec
     }
 }

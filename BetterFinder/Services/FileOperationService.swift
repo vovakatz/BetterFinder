@@ -110,6 +110,12 @@ struct FileOperationService: Sendable {
         let kind: PlannedNodeKind
     }
 
+    private struct CopiedNode {
+        let source: URL
+        let kind: PlannedNodeKind
+        let version: FileVersion
+    }
+
     private struct RootPlan: Sendable {
         let source: URL
         let destination: URL
@@ -128,6 +134,7 @@ struct FileOperationService: Sendable {
         case oldItemNotRestored(hiddenName: String, reason: String)
         case nameHasSlash
         case reservedName(String)
+        case changedDuringMove(names: [String])
 
         var errorDescription: String? {
             switch self {
@@ -141,6 +148,10 @@ struct FileOperationService: Sendable {
                 return "An item named “\(name)” already exists in the destination."
             case .replacesSource(let name):
                 return "“\(name)” can't be replaced, because it is or contains the item being transferred."
+            case .changedDuringMove(let names):
+                let shown = names.prefix(3).map { "“\($0)”" }.joined(separator: ", ")
+                let more = names.count > 3 ? " and \(names.count - 3) more" : ""
+                return "It was copied, but these were added or changed during the move, so they were kept in the original place: \(shown)\(more)."
             case .leftoverOldItem(let hiddenName):
                 return "The new item is in place, but the old one couldn't be deleted. It is hidden in the same folder as “\(hiddenName)”."
             case .oldItemNotRestored(let hiddenName, let reason):
@@ -207,6 +218,8 @@ struct FileOperationService: Sendable {
             // only run while that path holds nothing but a partial copy.
             var canUndo = false
             var oldItem: URL?
+            // What was copied, for deleting the originals of a move.
+            var copied: [CopiedNode] = []
 
             do {
                 if let existing = FileIdentity(of: plan.destination) {
@@ -229,6 +242,10 @@ struct FileOperationService: Sendable {
                 } else {
                     for node in plan.nodes {
                         if isCancelled() { throw CancellationError() }
+                        // Read first, so a change during the copy is noticed.
+                        if plan.requiresCleanup, let version = FileVersion(of: node.source) {
+                            copied.append(CopiedNode(source: node.source, kind: node.kind, version: version))
+                        }
 
                         switch node.kind {
                         case .directory:
@@ -282,10 +299,9 @@ struct FileOperationService: Sendable {
 
             if plan.requiresCleanup {
                 report(nil, status: "Cleaning up originals...")
-                do {
-                    try fileManager.removeItem(at: plan.source)
-                } catch {
-                    errors.append(errorMessage(for: operation, source: plan.source, error: error))
+                let problems = removeOriginals(copied, fileManager: fileManager)
+                guard problems.isEmpty else {
+                    errors += problems.map { errorMessage(for: operation, source: plan.source, error: $0) }
                     continue
                 }
                 completedUnitCount += 1
@@ -453,6 +469,45 @@ struct FileOperationService: Sendable {
         }
 
         return nodes
+    }
+
+    /// Deletes the originals of a move to another disk, once they're all copied.
+    /// The copy can take a while, so anything added or changed since is kept.
+    /// Returns the first item that couldn't be deleted and a list of those kept.
+    private nonisolated func removeOriginals(_ copied: [CopiedNode], fileManager: FileManager) -> [Error] {
+        lazy var known = Set(copied.map(\.source.path))
+        var kept: [String] = []
+        var failure: Error?
+
+        // Backwards, so a folder comes after everything in it.
+        for node in copied.reversed() {
+            switch node.kind {
+            case .item:
+                guard let version = FileVersion(of: node.source) else { continue }
+                guard version == node.version else {
+                    kept.append(node.source.lastPathComponent)
+                    continue
+                }
+                do {
+                    try fileManager.removeItem(at: node.source)
+                } catch {
+                    failure = failure ?? error
+                }
+            case .directory:
+                // Unlike `removeItem`, this can't delete what's still inside.
+                guard rmdir(node.source.path) != 0, errno != ENOENT else { continue }
+                if errno == ENOTEMPTY {
+                    let left = (try? fileManager.contentsOfDirectory(at: node.source, includingPropertiesForKeys: nil)) ?? []
+                    kept += left.filter { !known.contains($0.path) }.map(\.lastPathComponent)
+                } else {
+                    failure = failure ?? POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+            }
+        }
+
+        var problems = [failure].compactMap { $0 }
+        if !kept.isEmpty { problems.append(FileOperationError.changedDuringMove(names: kept.sorted())) }
+        return problems
     }
 
     /// Hides an item that is about to be replaced, so it can be put back if
