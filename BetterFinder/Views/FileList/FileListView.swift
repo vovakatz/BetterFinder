@@ -27,6 +27,7 @@ enum FileListLayout {
 
 struct FileListView: View {
     let displayItems: [DisplayItem]
+    var itemToReveal: RevealedItem? = nil
     let sortCriteria: SortCriteria
     let isLoading: Bool
     let errorMessage: String?
@@ -149,15 +150,24 @@ struct FileListView: View {
                             }
                         }
                         .onDrop(of: [.fileURL], delegate: PaneDropDelegate(onDrop: onDrop))
-                } else if viewMode == .list || displayItems.isEmpty {
-                    // An empty folder needs the list too, for its keyboard
-                    // focus, Paste and context menu.
-                    listView(effWidths: effWidths)
-                        .overlay {
-                            if displayItems.isEmpty { emptyMessage.allowsHitTesting(false) }
-                        }
                 } else {
-                    thumbnailGridView
+                    ScrollViewReader { scroller in
+                        Group {
+                            if viewMode == .list || displayItems.isEmpty {
+                                // An empty folder needs the list too, for its
+                                // keyboard focus, Paste and context menu.
+                                listView(effWidths: effWidths)
+                                    .overlay {
+                                        if displayItems.isEmpty { emptyMessage.allowsHitTesting(false) }
+                                    }
+                            } else {
+                                thumbnailGridView
+                            }
+                        }
+                        .onChange(of: itemToReveal) { _, item in
+                            if let item { scroller.scrollTo(item.id) }
+                        }
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

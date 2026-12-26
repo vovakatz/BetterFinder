@@ -19,6 +19,12 @@ struct DisplayItem: Identifiable {
     var id: URL { fileItem.id }
 }
 
+struct RevealedItem: Equatable {
+    let id: FileItem.ID
+    /// Different each time, so the same item can be revealed again.
+    let request: Int
+}
+
 @Observable
 final class FileListViewModel {
     private let fileSystemService = FileSystemService()
@@ -99,6 +105,9 @@ final class FileListViewModel {
             }
         }
     }
+    /// Something just made or renamed, to select once it's in the list.
+    @ObservationIgnored private var itemToSelect: URL?
+    @ObservationIgnored private var refreshID = 0
     @ObservationIgnored private var searchDebounceTask: Task<Void, Never>?
 
     // Clipboard & delete state
@@ -171,6 +180,8 @@ final class FileListViewModel {
     }
 
     private(set) var displayItems: [DisplayItem] = []
+    /// What the list should scroll to.
+    private(set) var itemToReveal: RevealedItem?
 
     private func rebuildDisplayItems() {
         let filter = _searchFilter
@@ -281,6 +292,7 @@ final class FileListViewModel {
         refreshDebounceTask?.cancel()
 
         mode = newMode
+        itemToSelect = nil
         searchText = ""
         searchDebounceTask?.cancel()
         _searchFilter = ""
@@ -462,7 +474,7 @@ final class FileListViewModel {
                 settings.showHiddenFiles = (current == appDefault) ? nil : current
             }
         }
-        Task { await reload() }
+        Task { await refresh() }
     }
 
     func toggleSort(by field: SortField) {
@@ -479,7 +491,7 @@ final class FileListViewModel {
                 settings.sortCriteria = (current == appDefault) ? nil : current
             }
         }
-        Task { await reload() }
+        Task { await refresh() }
     }
 
     func setViewMode(_ newMode: ViewMode) {
@@ -519,15 +531,14 @@ final class FileListViewModel {
     func refreshIfShowingTrash() {
         guard isTrash else { return }
         selectedItems.removeAll()
-        Task { await reload() }
+        Task { await refresh() }
     }
 
+    /// Loads the location from scratch, with all folders closed. After a change
+    /// to what's in it, use `refresh`.
     func reload(credentials: NetworkCredentials? = nil) async {
         if isTagView {
-            // The query keeps itself current, but it can take a while to notice
-            // that a file is gone.
-            items = sortCriteria.sort(items.filter { $0.url.itemExists })
-            rebuildDisplayItems()
+            await refresh()
             return
         }
 
@@ -554,6 +565,7 @@ final class FileListViewModel {
         isLoading = false
         rebuildDisplayItems()
         startMonitoring()
+        await selectNewItem()
     }
 
     private func reloadNetwork(credentials: NetworkCredentials?, id: Int) async {
@@ -680,7 +692,7 @@ final class FileListViewModel {
             self.refreshDebounceTask = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(200))
                 guard !Task.isCancelled, let self else { return }
-                await self.refreshItems()
+                await self.refresh()
             }
         }
 
@@ -750,38 +762,85 @@ final class FileListViewModel {
             }
         }
         if changed {
-            await refreshItems()
+            await refresh()
         }
     }
 
-    private func refreshItems() async {
-        if isTagView { return }
-        let id = loadID
-        guard currentURL.isFileURL else { return }
-        do {
-            let loaded = try await fileSystemService.loadContents(
-                of: currentURL,
-                showHiddenFiles: showHiddenFiles,
-                sortedBy: sortCriteria
-            )
-            guard id == loadID else { return }
+    /// Brings the list up to date without taking it off the screen, so folders
+    /// stay open and the keyboard stays where it is.
+    ///
+    /// Selects `newItem` once it's in the list.
+    func refresh(selecting newItem: URL? = nil) async {
+        guard currentURL.isFileURL, !isTagView else {
+            // A tag's query keeps itself current, but it can take a while to
+            // notice that a file is gone.
+            items = sortCriteria.sort(isTagView ? items.filter { $0.url.itemExists } : items)
+            rebuildDisplayItems()
+            return
+        }
+        if let newItem { itemToSelect = newItem }
+        // Still loading, perhaps with settings that have changed since.
+        guard !isLoading else { return await reload() }
+
+        refreshID += 1
+        let id = loadID, refreshID = refreshID
+        /// The user went elsewhere, or there's a newer refresh.
+        func isOutdated() -> Bool { id != loadID || refreshID != self.refreshID }
+
+        if let loaded = await contents(of: currentURL) {
+            guard !isOutdated() else { return }
             items = loaded
-        } catch {
-            // Silently ignore refresh errors
+            errorMessage = nil
+            errorAction = nil
         }
         for url in expandedFolders where url.isFileURL {
-            do {
-                let children = try await fileSystemService.loadContents(
-                    of: url, showHiddenFiles: showHiddenFiles, sortedBy: sortCriteria
-                )
-                guard id == loadID else { return }
+            let children = await contents(of: url)
+            guard !isOutdated() else { return }
+            if let children {
                 childItems[url] = children
-            } catch {
-                // Silently ignore
+            } else if !url.itemExists {
+                expandedFolders.remove(url)
+                childItems[url] = nil
             }
         }
-        guard id == loadID else { return }
+        guard !isOutdated() else { return }
         rebuildDisplayItems()
+        updateExpandedMonitors()
+        await selectNewItem()
+    }
+
+    private func contents(of folder: URL) async -> [FileItem]? {
+        try? await fileSystemService.loadContents(of: folder, showHiddenFiles: showHiddenFiles, sortedBy: sortCriteria)
+    }
+
+    private func selectNewItem() async {
+        guard itemToSelect != nil else { return }
+        // The list ignores the selection of a row it doesn't have yet.
+        try? await Task.sleep(for: .milliseconds(50))
+        guard let new = itemToSelect else { return }
+        // It may be hidden, or not match the search. Then it's not selected later either.
+        itemToSelect = nil
+        let folder = new.deletingLastPathComponent()
+        // A folder's URL can end in a slash or not, so the URLs may differ.
+        if let item = displayItems.first(where: {
+            $0.id.lastPathComponent == new.lastPathComponent && $0.id.deletingLastPathComponent().isSameLocation(as: folder)
+        }) {
+            selectedItems = [item.id]
+            itemToReveal = RevealedItem(id: item.id, request: (itemToReveal?.request ?? 0) + 1)
+        }
+    }
+
+    /// Renaming a folder doesn't close it, or the ones in it.
+    private func keepOpen(_ folder: URL, renamedTo newURL: URL) {
+        // Written the way the list has them, to find the folder there again.
+        let old = folder.path, new = newURL.path
+        func renamed(_ url: URL) -> URL {
+            let path = url.path
+            guard url.isFileURL, path == old || path.hasPrefix(old + "/") else { return url }
+            return URL(fileURLWithPath: new + path.dropFirst(old.count), isDirectory: true)
+        }
+        expandedFolders = Set(expandedFolders.map(renamed))
+        childItems = Dictionary(childItems.map { (renamed($0.key), $0.value) }) { first, _ in first }
     }
 
     // MARK: - Network Mounting
@@ -867,7 +926,8 @@ final class FileListViewModel {
             showFailure("“\(url.lastPathComponent)” couldn’t be renamed.", error.localizedDescription)
             return
         }
-        Task { await reload() }
+        keepOpen(url, renamedTo: newURL)
+        Task { await refresh(selecting: newURL) }
     }
 
     // MARK: - Create operations
@@ -881,7 +941,7 @@ final class FileListViewModel {
             showFailure("The folder couldn’t be created.", error.localizedDescription)
             return
         }
-        Task { await reload() }
+        Task { await refresh(selecting: folderURL) }
     }
 
     func createFile(name: String) {
@@ -893,7 +953,7 @@ final class FileListViewModel {
             showFailure("The file couldn’t be created.", error.localizedDescription)
             return
         }
-        Task { await reload() }
+        Task { await refresh(selecting: fileURL) }
     }
 
     // MARK: - Clipboard operations
@@ -935,7 +995,7 @@ final class FileListViewModel {
         // They stay in the list until they're gone, and mustn't be removed twice.
         selectedItems.subtract(urls)
         remove(Array(urls), operation: operation) { [weak self] _ in
-            Task { await self?.reload() }
+            Task { await self?.refresh() }
         }
     }
 
@@ -958,10 +1018,11 @@ final class FileListViewModel {
 
     func zipItems(_ urls: Set<URL>) async {
         guard !urls.isEmpty else { return }
-        if let problem = await Archiver.compress(urls, into: currentURL) {
-            showFailure("The items couldn’t be compressed.", problem)
-        }
-        await reload()
+        let selectedBefore = selectedItems
+        let (archive, problem) = await Archiver.compress(urls, into: currentURL)
+        if let problem { showFailure("The items couldn’t be compressed.", problem) }
+        // Not if the user has gone on to something else meanwhile.
+        await refresh(selecting: selectedItems == selectedBefore ? archive : nil)
     }
 
     // MARK: - Drop/Move operations
@@ -1079,7 +1140,7 @@ final class FileListViewModel {
                 clipboardService?.removeMoved(result.completedSources, from: cutEntry)
             }
 
-            Task { await self?.reload() }
+            Task { await self?.refresh() }
         }
     }
 

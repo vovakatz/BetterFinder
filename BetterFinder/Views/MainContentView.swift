@@ -102,6 +102,7 @@ private struct StableFileList: View, Equatable {
 
         FileListView(
             displayItems: viewModel.displayItems,
+            itemToReveal: viewModel.itemToReveal,
             sortCriteria: viewModel.sortCriteria,
             isLoading: viewModel.isLoading,
             errorMessage: viewModel.errorMessage,

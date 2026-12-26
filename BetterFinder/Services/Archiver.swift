@@ -2,12 +2,13 @@ import Foundation
 
 /// Makes zip archives with the tools that come with macOS.
 enum Archiver {
-    /// Puts `items` in a new archive in `folder`. Returns what went wrong, if anything.
-    static func compress(_ items: Set<URL>, into folder: URL) async -> String? {
+    /// Puts `items` in a new archive in `folder`. `problem` is what went wrong,
+    /// if anything. There can still be an archive, without the items it names.
+    static func compress(_ items: Set<URL>, into folder: URL) async -> (archive: URL?, problem: String?) {
         // A folder brings along everything in it.
         let items = items.filter { item in !items.contains { $0 != item && item.path.hasPrefix($0.path + "/") } }
             .sorted { $0.path < $1.path }
-        guard let first = items.first else { return nil }
+        guard let first = items.first else { return (nil, nil) }
 
         if items.count == 1 {
             let archive = freeArchive(named: first.deletingPathExtension().lastPathComponent, in: folder)
@@ -18,16 +19,17 @@ enum Archiver {
                 // For a file, "--keepParent" would add the folder it's in.
                 arguments: ["-c", "-k", "--sequesterRsrc"] + (isFolder.boolValue ? ["--keepParent"] : []) + [first.path, archive.path]
             )
-            return result.exitCode == 0 ? nil : explanation(result)
+            return (archive, result.exitCode == 0 ? nil : explanation(result))
         }
 
         // Items can come from several expanded folders and share a name, so
         // `zip` gets their paths from the closest folder that holds them all.
         let base = closestCommonFolder(of: items)
+        let archive = freeArchive(named: "Archive", in: folder)
         let result = await ProcessRunner.run(
             "/usr/bin/zip",
             // "./" keeps a name that starts with a dash from being read as an option.
-            arguments: ["-r", "-y", freeArchive(named: "Archive", in: folder).path]
+            arguments: ["-r", "-y", archive.path]
                 + items.map { "./" + $0.pathComponents.dropFirst(base.count).joined(separator: "/") },
             currentDirectory: URL(fileURLWithPath: NSString.path(withComponents: base))
         )
@@ -39,8 +41,8 @@ enum Archiver {
             let path = String(line[end...])
             return "“\(path.hasPrefix("./") ? String(path.dropFirst(2)) : path)”"
         }
-        if !skipped.isEmpty { return "These couldn’t be found or read, so they were left out: " + skipped.joined(separator: ", ") }
-        return result.exitCode == 0 ? nil : explanation(result)
+        if !skipped.isEmpty { return (archive, "These couldn’t be found or read, so they were left out: " + skipped.joined(separator: ", ")) }
+        return (archive, result.exitCode == 0 ? nil : explanation(result))
     }
 
     private static func explanation(_ result: ProcessResult) -> String {

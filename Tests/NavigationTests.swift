@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 
 private func waitUntilLoaded(_ pane: FileListViewModel) async {
     for _ in 0..<500 {
@@ -315,5 +315,118 @@ func runNavigationTests() async {
         check(names(pane).count == 6, "open: one step back from it \(names(pane))")
         _ = await openItems(["two", "one"])
         check(names(pane) == ["inside-one"], "open: the first folder if none was clicked \(names(pane))")
+    }
+
+    await test("folders stay open") { box in
+        for name in ["one/a", "one/b", "two/c", "two/deep/d", "two/.hidden", "file.txt", "gone.txt"] { try box.file(name) }
+        var alerts: [String] = []
+        ConflictPrompt.answer = { alerts.append($0.messageText + " " + $0.informativeText); return .alertFirstButtonReturn }
+        defer { ConflictPrompt.answer = nil }
+        let pane = await open(box.root)
+        let queue = FileOperationQueue(), pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        pane.fileOperationQueue = queue
+        pane.clipboardService = ClipboardService(pasteboard: pasteboard)
+        @MainActor func item(_ name: String) -> FileItem? { pane.displayItems.first { $0.fileItem.name == name }?.fileItem }
+        @MainActor func url(_ name: String) -> URL { item(name)?.url ?? box.url("missing/\(name)") }
+        @MainActor func shown() -> [String] { pane.displayItems.map { String(repeating: ">", count: $0.depth) + $0.fileItem.name } }
+        @MainActor func selected() -> [String] { pane.selectedItems.map(\.lastPathComponent).sorted() }
+        /// Comes a moment after the row, or the list would ignore it.
+        @MainActor func expectSelected(_ expected: [String], _ name: String) async {
+            await waitUntil { selected() == expected }
+            check(selected() == expected, "stay open: \(name) selected \(selected())")
+        }
+        /// The list must stay on screen, or it loses keyboard focus.
+        @MainActor func expect(_ expected: [String], _ name: String) async {
+            check(!pane.isLoading, "stay open: list isn't replaced after \(name)")
+            await waitUntil { shown() == expected }
+            check(shown() == expected, "stay open: \(name) \(shown())")
+        }
+        for (name, child) in [("one", "b"), ("two", "deep"), ("deep", "d")] {
+            if let folder = item(name) { pane.toggleExpanded(folder) }
+            await waitUntil { item(child) != nil }
+        }
+        await expect(["one", ">a", ">b", "two", ">deep", ">>d", ">c", "file.txt", "gone.txt"], "expanding")
+
+        pane.renameItem(at: url("file.txt"), to: "new name.txt")
+        await expect(["one", ">a", ">b", "two", ">deep", ">>d", ">c", "gone.txt", "new name.txt"], "renaming")
+        await expectSelected(["new name.txt"], "renamed file")
+
+        pane.renameItem(at: url("two"), to: "2")
+        await expect(["2", ">deep", ">>d", ">c", "one", ">a", ">b", "gone.txt", "new name.txt"], "renaming an open folder")
+        await expectSelected(["2"], "renamed folder")
+        pane.renameItem(at: url("c"), to: "e")
+        await expect(["2", ">deep", ">>d", ">e", "one", ">a", ">b", "gone.txt", "new name.txt"], "renaming in an open folder")
+        await expectSelected(["e"], "renamed file in a folder")
+
+        pane.createFolder(name: "folder")
+        await expect(["2", ">deep", ">>d", ">e", "folder", "one", ">a", ">b", "gone.txt", "new name.txt"], "making a folder")
+        await expectSelected(["folder"], "new folder")
+        pane.createFile(name: "made.txt")
+        await expect(["2", ">deep", ">>d", ">e", "folder", "one", ">a", ">b", "gone.txt", "made.txt", "new name.txt"], "making a file")
+        await expectSelected(["made.txt"], "new file")
+
+        pane.toggleHiddenFiles()
+        await expect(["2", ">deep", ">>d", ">.hidden", ">e", "folder", "one", ">a", ">b", "gone.txt", "made.txt", "new name.txt"], "showing hidden files")
+        check(selected() == ["made.txt"], "stay open: same selection with hidden files")
+        pane.toggleHiddenFiles()
+        // Twice in a row, so the first refresh is still busy at the second.
+        pane.toggleSort(by: .name); pane.toggleSort(by: .name); pane.toggleSort(by: .name)
+        await expect(["one", ">b", ">a", "folder", "2", ">deep", ">>d", ">e", "new name.txt", "made.txt", "gone.txt"], "sorting")
+        check(selected() == ["made.txt"], "stay open: same selection after sorting")
+        pane.toggleSort(by: .name)
+        await expect(["2", ">deep", ">>d", ">e", "folder", "one", ">a", ">b", "gone.txt", "made.txt", "new name.txt"], "sorting back")
+
+        pane.requestDelete([url("gone.txt")])
+        pane.confirmDelete()
+        await expect(["2", ">deep", ">>d", ">e", "folder", "one", ">a", ">b", "made.txt", "new name.txt"], "deleting")
+        try box.file("elsewhere/pasted")
+        pane.copyItems([box.url("elsewhere/pasted")])
+        pane.pasteItems()
+        await expect(["2", ">deep", ">>d", ">e", "elsewhere", "folder", "one", ">a", ">b", "made.txt", "new name.txt", "pasted"], "pasting")
+        pane.selectedItems = [url("a"), url("b")]
+        await pane.zipItems(pane.selectedItems)
+        await expect(["2", ">deep", ">>d", ">e", "elsewhere", "folder", "one", ">a", ">b", "Archive.zip", "made.txt", "new name.txt", "pasted"], "compressing")
+        await expectSelected(["Archive.zip"], "new archive")
+
+        // One that's gone doesn't come back open.
+        pane.requestDelete([url("one")])
+        pane.confirmDelete()
+        await expect(["2", ">deep", ">>d", ">e", "elsewhere", "folder", "Archive.zip", "made.txt", "new name.txt", "pasted"], "deleting an open folder")
+        pane.createFolder(name: "one")
+        await expectSelected(["one"], "new folder with an old name")
+        check(!pane.expandedFolders.contains { $0.lastPathComponent == "one" }, "stay open: a new folder with the same name is closed")
+
+        pane.createFile(name: ".secret")
+        try? await Task.sleep(for: .milliseconds(400))
+        pane.toggleHiddenFiles()
+        await waitUntil { item(".secret") != nil }
+        check(selected() == ["one"], "stay open: hidden new file isn't selected later \(selected())")
+        check(alerts.isEmpty, "stay open: no alerts \(alerts)")
+    }
+
+    await test("selecting a new item") { box in
+        try box.file("sub/old"); try box.file("other/x")
+        let pane = await open(box.root)
+        @MainActor func selected() -> [String] { pane.selectedItems.map(\.lastPathComponent).sorted() }
+        // Before the folder has loaded.
+        pane.navigate(to: box.url("sub"))
+        pane.createFile(name: "early")
+        await waitUntil { selected() == ["early"] }
+        check(names(pane) == ["early", "old"] && selected() == ["early"], "select new: made while loading \(names(pane)) \(selected())")
+        pane.selectedItems = []
+        try box.file("sub/later")
+        await waitUntil { names(pane).count == 3 }
+        try? await Task.sleep(for: .milliseconds(200))
+        check(names(pane).count == 3 && selected().isEmpty, "select new: not again at the next change \(names(pane)) \(selected())")
+
+        // Gone from the folder before it's selected.
+        pane.createFile(name: "x")
+        pane.navigate(to: box.url("other"))
+        await waitUntilLoaded(pane)
+        try box.file("other/y")
+        await waitUntil { names(pane).count == 2 }
+        try? await Task.sleep(for: .milliseconds(200))
+        check(names(pane) == ["x", "y"] && selected().isEmpty, "select new: nothing in another folder \(names(pane)) \(selected())")
     }
 }
